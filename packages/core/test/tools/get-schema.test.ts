@@ -131,10 +131,15 @@ it.effect("get_schema publishes the well-known data keys for each kind of record
       category: ["expects"],
       project: ["goal"],
       quote: ["includes"],
+      restaurant: ["cuisine", "neighborhood", "menu_url", "url", "phone"],
+      family_member: ["dining"],
     });
 
     const missingFrom = (text: string | undefined, words: ReadonlyArray<string>) =>
       words.filter((word) => !text?.includes(word));
+    expect(
+      missingFrom(data_keys.family_member?.dining, ["likes", "dislikes", "preparation", "slug"]),
+    ).toEqual([]);
     expect(missingFrom(data_keys.item?.parts, ["slug", "name", "part_number"])).toEqual([]);
     expect(missingFrom(data_keys.item?.listing, ["where", "asking_cents", "url"])).toEqual([]);
     expect(

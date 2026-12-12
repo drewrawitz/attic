@@ -1,6 +1,6 @@
 # Attic
 
-A personal, self-hosted record of the places its user lives and everything in them: what was done to each place, what they own, who they dealt with, and the paperwork that proves it.
+Attic is a personal, self-hosted record of the things its User wants to remember about their life. The home and dining each have their own terms. Both use the same language for Documents, Notes, Changes, and dates.
 
 ## Language
 
@@ -9,6 +9,10 @@ A personal, self-hosted record of the places its user lives and everything in th
 **User**:
 The one person an Attic deployment belongs to.
 _Avoid_: Owner (it reads as owning the Property, and a renter is still the User), household, account
+
+**Family member**:
+The User or someone in their family, whether or not they live together. Each has one record across domains. At most one Family member represents the User. Recording a Family member grants no access to Attic. A contractor is a Vendor, even when a Family member has the same name.
+_Avoid_: Account, profile, contact
 
 ### Places
 
@@ -54,7 +58,7 @@ _Avoid_: Consumable, supply, accessory
 A named group of Items from one shared, nestable list. Every Item has exactly one primary Category and may have extra ones.
 _Avoid_: Tag, type, label
 
-### Work and people
+### Work and Vendors
 
 **Work**:
 Something already done to a Property or to Items: a repair, maintenance, an improvement, or an inspection. Work is always finished; anything planned or in progress belongs to a Project.
@@ -79,6 +83,30 @@ _Avoid_: Contractor, store, contact, supplier
 **Schedule**:
 A recurring maintenance task on a Property or an Item, due a fixed number of days after it was last done. A one-off reminder is not a Schedule.
 _Avoid_: Reminder, task, to-do, recurrence
+
+### Dining
+
+**Restaurant**:
+One establishment at a particular location. Two branches with the same name are two Restaurants. Only a Visit puts a meal on record.
+_Avoid_: Property, Vendor
+
+### Dining (planned)
+
+**Visit**:
+One recorded meal from a Restaurant, including takeout. A plan to eat there does not count.
+_Avoid_: Reservation, session
+
+**Dish**:
+Something a Restaurant serves, including a drink. A Family member can want to try a Dish before anyone has ordered it.
+_Avoid_: Item, Order
+
+**Order**:
+One Dish ordered on one Visit, as the menu described and priced it then. A shared plate is one Order. Tasting someone else's food does not make it your Order.
+_Avoid_: Dish, entire meal
+
+**Review**:
+One Family member's opinion of an Order or a Visit. It can include a rating, their own words, or whether they would order it again or return. Two Family members can give different Reviews of the same Order.
+_Avoid_: A shared score, an inferred preference
 
 ### Paperwork
 

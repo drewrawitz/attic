@@ -16,16 +16,18 @@ export const RECORD_TYPES = [
   "work",
   "note",
   "document",
+  "restaurant",
+  "family_member",
 ] as const;
 
 export type RecordType = (typeof RECORD_TYPES)[number];
 
 /**
- * A type as the glossary writes it: Item, Space. A Schedule is a type no tool writes yet, and
+ * A type as the glossary writes it: Item, Family member. A Schedule is a type no tool writes yet, and
  * an error can name one all the same.
  */
 export const term = (type: RecordType | "schedule") =>
-  `${type.charAt(0).toUpperCase()}${type.slice(1)}`;
+  `${type.charAt(0).toUpperCase()}${type.slice(1).replaceAll("_", " ")}`;
 
 /** A set of other records that a record is linked to, kept in a table of its own. */
 export interface LinkSet {
@@ -126,7 +128,9 @@ export interface RecordShape {
    * Two Documents can have one title, so an error that says one would have the other's name
    * would be wrong.
    */
-  readonly uniqueHolds?: string;
+  readonly uniqueHolds?: "file" | "name and address";
+  /** A separate UNIQUE column that only one row may set. Other rows leave it null. */
+  readonly uniqueFlag?: string;
 }
 
 /**
@@ -340,6 +344,24 @@ export const SHAPES = {
     // The same file is never stored twice.
     unique: ["sha256"],
     uniqueHolds: "file",
+  },
+  restaurant: {
+    table: "restaurants",
+    columns: ["id", "name", "address", "data", "created_at", "updated_at"],
+    links: [],
+    namedBy: "name",
+    pointerColumns: {},
+    unique: ["name", "address"],
+    uniqueHolds: "name and address",
+  },
+  family_member: {
+    table: "family_members",
+    columns: ["id", "name", "aliases", "is_user", "data", "created_at", "updated_at"],
+    links: [],
+    namedBy: "name",
+    pointerColumns: {},
+    unique: ["name"],
+    uniqueFlag: "is_user",
   },
 } as const satisfies Readonly<Record<RecordType, RecordShape>>;
 
@@ -577,7 +599,11 @@ const linked = ({ table, from, to, typeColumn }: LinkSet) =>
 export const snapshot = ({ columns, links }: RecordShape) =>
   jsonObject([
     ...columns.map(
-      (column) => [column, column === "data" ? "json(record.data)" : `record.${column}`] as const,
+      (column) =>
+        [
+          column,
+          column === "data" || column === "aliases" ? `json(record.${column})` : `record.${column}`,
+        ] as const,
     ),
     ...links.map((link) => [link.name, linked(link)] as const),
   ]);

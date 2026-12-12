@@ -2,9 +2,15 @@
   <img src="docs/assets/logo.png" alt="Attic" width="220">
 </h1>
 
-A personal, self-hosted record of the places its User lives and everything in them: repairs and improvements with receipts, vendors, maintenance schedules, appliance models and part numbers, paint colors, and a catalog of belongings for insurance and resale.
+Attic is a personal, self-hosted record of the things you want to remember about your life.
 
-Attic has no app. It is a remote MCP server on Cloudflare (Workers, D1, R2, KV) that the User's own AI clients connect to. One deployment serves one User.
+It starts at home. Save repairs and receipts, appliance models and part numbers, paint colors, and a catalog of your belongings. Later, ask your AI client, “Who fixed the sink last time?” or “Which filter fits the fridge?”
+
+Attic grows [one domain at a time](docs/adr/0017-one-domain-at-a-time.md). Each family member has one record across domains. You can save how they like their food without giving them access to Attic. Contractors and other service providers have separate Vendor records.
+
+[Dining](https://github.com/drewrawitz/attic/issues/80) also lets you look up or correct an existing Restaurant branch. Adding a Restaurant with its first recorded meal is [planned](https://github.com/drewrawitz/attic/issues/85).
+
+Attic has no app. Your own AI clients connect to a remote MCP server on Cloudflare (Workers, D1, R2, KV). One deployment serves one User.
 
 ## Layout
 
@@ -71,7 +77,7 @@ vp run ready
 
 ### The made-up household
 
-`household/records.ts` holds one small set of made-up records: two Properties, a fridge with a water filter, a plumber, an outdoor lighting Project with two Quotes, and enough else to give each question in `AGENTS.md` an answer. Nothing in it is real, and every id in it starts with `seed-`.
+`household/records.ts` holds one small set of made-up records: two Properties, a fridge with a water filter, a plumber, an outdoor lighting Project with two Quotes, and enough else to answer the household questions in `AGENTS.md`. Nothing in it is real, and every id in it starts with `seed-`.
 
 The tests load it themselves. To look at it from a client, load it into a stage's database, and remove it when you are done:
 

@@ -1,4 +1,4 @@
-import { Clock, Effect, Schema } from "effect";
+import { Array as Arr, Clock, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { DAYS_A_FILE_IS_KEPT, pastKeeping } from "../document.ts";
 import {
@@ -34,7 +34,8 @@ An undo is refused, and nothing is written, when it would lose something, or lea
 - The Change was undone already. The error says which Change undid it.
 - A record it would take out is in use, because another record points at it now: an Item bought from a Vendor the Change made, or a Note added to an Item it created. The error names what uses it. Point those records elsewhere first, or undo the Changes that made them use it.
 - A record it would bring back pointed at one that is not there now, such as an Item whose Vendor was taken out by another undo. The error says which record is missing and which Change took it out. Undo that Change first.
-- A record it would bring back had a name that another record has now, where no two can share one: a Property, a Vendor, a Space at its Property, or a Quote, of which a Project has one from each Vendor. The error names both. Rename the other record first, or undo the Change that made it.
+- A record it would bring back had a name that another record has now, where no two can share one: a Property, a Vendor, a Family member, a Restaurant at its address, a Space at its Property, or a Quote, of which a Project has one from each Vendor. The error names both. Rename the other record first, or undo the Change that made it.
+- Two Family members would represent the User. Set \`is_user\` to false on the other Family member first.
 - A Category it would bring back would be under one that is under it, however far down, which is a loop: its parent was cleared, that parent was put under it, and the clearing is being undone. The error names every Category in the loop. Take one of the others out from under its parent first, with save_category, or undo the Change that put it there.
 - A record it would move back to another Property has had a Note added to it since. A save that moves a record moves its Notes, and an undo would leave this one where it is. The error names the Note and the Change that added it. Undo that Change first, and then this one.
 - A Note it would bring back is on a record that is elsewhere now, so the Note would come back at a Property its record is not at. The error names both, and the Change that moved the record, when one did. Undo that Change first, or move the record back.
@@ -422,6 +423,7 @@ interface NameHeld extends Listed {
   readonly holder_id: string;
   readonly holder_name: string;
   readonly same_change: number;
+  readonly flag: string | null;
 }
 
 // The records of a type the undo brings back whose name another row has now: the same values
@@ -429,25 +431,24 @@ interface NameHeld extends Listed {
 // way it is everywhere else.
 const NAMES_HELD: ReadonlyArray<Read & { readonly type: RecordType }> = EACH_TYPE.flatMap(
   ([type, shape]) => {
-    const { table, unique } = shape;
-    return unique === undefined
-      ? []
-      : [
-          {
-            type,
-            fields: ["type", "id", "name", "holder_id", "holder_name", "same_change"],
-            text: compact(`
-              SELECT '${type}' AS type, touched.entity_id AS id, ${nameFromBefore(shape)} AS name,
-                     holder.id AS holder_id, ${nameOfRow(shape, "holder")} AS holder_name,
-                     holder.id IN ${ids(type, ANY_OUTCOME)} AS same_change
-                FROM change_records AS touched
-                JOIN ${table} AS holder
-                  ON holder.id <> touched.entity_id
-                 AND ${unique.map((column) => `holder.${column} = ${before(column)}`).join(" AND ")}
-               WHERE ${matching(type, BROUGHT_BACK)}
-               ORDER BY touched.entity_id`),
-          },
-        ];
+    const { table, unique, uniqueFlag } = shape;
+    // A flag is unique on its own, independently of the name. Two nulls never match.
+    const keys = unique === undefined ? [] : [{ columns: unique, flag: "NULL" }];
+    if (uniqueFlag !== undefined) keys.push({ columns: [uniqueFlag], flag: `'${uniqueFlag}'` });
+    return keys.map(({ columns, flag }) => ({
+      type,
+      fields: ["type", "id", "name", "holder_id", "holder_name", "same_change", "flag"],
+      text: compact(`
+        SELECT '${type}' AS type, touched.entity_id AS id, ${nameFromBefore(shape)} AS name,
+               holder.id AS holder_id, ${nameOfRow(shape, "holder")} AS holder_name,
+               holder.id IN ${ids(type, ANY_OUTCOME)} AS same_change, ${flag} AS flag
+          FROM change_records AS touched
+          JOIN ${table} AS holder
+            ON holder.id <> touched.entity_id
+           AND ${columns.map((column) => `holder.${column} = ${before(column)}`).join(" AND ")}
+         WHERE ${matching(type, BROUGHT_BACK)}
+         ORDER BY touched.entity_id`),
+    }));
   },
 );
 
@@ -643,28 +644,27 @@ const EVERY_READ: ReadonlyArray<ReadAbout> = [
   })),
 ];
 
-// The statement is at its longest with every read in it. It is built here, once, so that a
-// type too many stops the module from loading, and not the undo of a Change that touched
-// everything.
+// Check the byte budget at module load, with every read included as an upper bound.
 compact(together(EVERY_READ));
 
+// Local D1 refuses all 77 reads together even below the byte limit: the Category walk
+// expands its CTEs in a statement that already names too many tables (ADR 0006).
+const READS_PER_STATEMENT = 10;
+
 /**
- * What blocks an undo that no later Change accounts for, read in one statement before anything
- * is written. Only the reads that can matter to this Change are made.
+ * What blocks an undo that no later Change accounts for. Only the reads that can matter
+ * to this Change are made, all before anything is written.
  */
 const whatBlocks = Effect.fnUntraced(function* (toUndo: string, touched: ReadonlyArray<Touched>) {
   const reads = EVERY_READ.filter(({ type, outcomes }) => pick(touched, type, outcomes).length > 0);
   const sql = yield* SqlClient.SqlClient;
-  // With no read to make there is no statement to send.
-  const [row = {}] =
-    reads.length === 0
-      ? []
-      : yield* sql.unsafe<Readonly<Record<string, string>>>(together(reads), [toUndo]);
-  // What every read of one kind found.
+  const results: { kind: Kind; list: string }[] = [];
+  for (const group of Arr.chunksOf(reads, READS_PER_STATEMENT)) {
+    const [row] = yield* sql.unsafe<Record<string, string>>(together(group), [toUndo]);
+    group.forEach(({ kind }, at) => results.push({ kind, list: row[`read_${at}`] }));
+  }
   const found = <Row extends Listed>(kind: Kind) =>
-    reads.flatMap((read, at) =>
-      read.kind === kind ? rowsIn<Row>(row[`read_${at}`]).map(asListed) : [],
-    );
+    results.flatMap((read) => (read.kind === kind ? rowsIn<Row>(read.list).map(asListed) : []));
   return {
     inUse: found<Pointer>("inUse"),
     missing: found<Pointer>("missing"),
@@ -716,24 +716,33 @@ const refuseMissing = (missing: ReadonlyArray<Pointer>) => {
 // no two records can share, such as a Document's file. The unique index would turn it away,
 // with no word on which record has it.
 const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: ReadonlyArray<NameHeld>) {
-  const holdsOf = (type: RecordType) => {
+  const conflicts = Object.groupBy(held, ({ type, flag }) => {
     const shape: RecordShape = SHAPES[type];
-    return shape.uniqueHolds;
-  };
+    return flag ? "flag" : (shape.uniqueHolds ?? "name");
+  });
+  const { flag = [], "name and address": branches = [], file = [], name: byName = [] } = conflicts;
   const holder = ({ type, holder_id, holder_name }: NameHeld) =>
     named({ type, id: holder_id, name: holder_name });
+  yield* refuseFor(
+    flag.map(
+      (record) =>
+        `The ${named(record)} would have \`${record.flag}\` set again. Set it to false on the ${holder(record)} first.`,
+    ),
+    "two Family members would represent the User:",
+  );
+  yield* refuseFor(
+    branches.map(
+      (record) =>
+        `The ${named(record)} would have the same name and address as the ${holder(record)}.`,
+    ),
+    "a Restaurant already has that name at that address. Correct the other Restaurant first or undo its Change:",
+  );
   // A Document's file is not its name, and nothing changes it. So the other Document was made
   // after this one was taken out, by a Change that can be undone first.
   yield* refuseFor(
-    held.flatMap((record) => {
-      const holds = holdsOf(record.type);
-      return holds === undefined
-        ? []
-        : [`The ${named(record)} would have the same ${holds} as the ${holder(record)}.`];
-    }),
+    file.map((record) => `The ${named(record)} would have the same file as the ${holder(record)}.`),
     "a record would come back with what another record has now, and no two records can have the same. Undo the Change that made the other record first:",
   );
-  const byName = held.filter(({ type }) => holdsOf(type) === undefined);
   // The record that has the name can be one this Change wrote: the Change took the name from
   // one record and gave it to another. Rows come back before rows go out, so the name cannot
   // go back, and there is no Change to undo first: it is this one.

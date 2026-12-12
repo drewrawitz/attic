@@ -10,10 +10,12 @@ import { logWork } from "./tools/log-work.ts";
 import { query } from "./tools/query.ts";
 import { requestUploadLink } from "./tools/request-upload-link.ts";
 import { saveCategory } from "./tools/save-category.ts";
+import { saveFamilyMember } from "./tools/save-family-member.ts";
 import { saveItem } from "./tools/save-item.ts";
 import { saveProject } from "./tools/save-project.ts";
 import { saveProperty } from "./tools/save-property.ts";
 import { saveQuote } from "./tools/save-quote.ts";
+import { saveRestaurant } from "./tools/save-restaurant.ts";
 import { saveSpace } from "./tools/save-space.ts";
 import { saveVendor } from "./tools/save-vendor.ts";
 import { search } from "./tools/search.ts";
@@ -58,6 +60,8 @@ export const tools: ReadonlyArray<Tool> = [
   logWork,
   saveProject,
   saveQuote,
+  saveRestaurant,
+  saveFamilyMember,
   addNote,
   requestUploadLink,
   getDocumentLink,

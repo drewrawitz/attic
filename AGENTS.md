@@ -1,7 +1,8 @@
 # Attic
 
-A personal, self-hosted record of the places its User lives and everything in them: repairs and improvements with receipts, vendors, maintenance schedules, appliance models and part numbers, paint colors, and a catalog of belongings for insurance and resale. Attic has no app. It is a remote MCP server on Cloudflare (Workers, D1, R2, KV) that the User's own AI clients connect to, and one deployment serves one User.
+Attic is a personal, self-hosted record of the things its User wants to remember about their life. Attic has no app. It is a remote MCP server on Cloudflare (Workers, D1, R2, KV) that the User's own AI clients connect to, and one deployment serves one User.
 
+- **Domains:** build one at a time, starting with the home. Keep each domain's rules with its records and share the mechanisms for search, Documents, Changes, and undo (ADR 0017).
 - **Vocabulary:** `GLOSSARY.md`. Use its terms in code, tool descriptions, issues, and docs.
 - **Decisions:** `docs/adr/`. Read the ones that touch your area before changing it. They record why, so nothing gets relitigated.
 - **Schema:** `migrations/0001_init.sql`. Its comments document the data conventions.
@@ -9,7 +10,7 @@ A personal, self-hosted record of the places its User lives and everything in th
 
 ## Questions it must answer
 
-The acceptance tests for the design:
+### Home
 
 - "List every repair and improvement since March 2023, with receipts."
 - "Order a new water filter for the fridge." Return the part number and where it was bought last. Attic never buys anything.
@@ -20,6 +21,14 @@ The acceptance tests for the design:
 - "What paint is in the living room?"
 - "Who did we use for plumbing last time?" and "Who quoted the outdoor lighting, and for how much?"
 - "What maintenance is coming up?"
+
+### Dining (issue 80)
+
+- "Which branch is this?" Looking one up never saves a Restaurant or records a Visit.
+- "How does this Family member like their food prepared?" A guess from a Review is not a stated preference.
+- "When was our last recorded visit here? What did I last order, and did I like it?"
+- "What did we each think of the appetizer we shared? Show me the photo."
+- "What did I want to try next?" Distinguish ordering a Dish from tasting someone else's.
 
 ## Stack
 
@@ -42,8 +51,11 @@ Pin exact versions. Each `package.json` is the source of truth for what is insta
 
 ## Tool rules
 
-Every tool follows these.
+Apply each rule to the tools that use the concept it describes. Neither Family members nor dining records need a Property or use the Current property default.
 
+- **Family members:** `save_family_member` keeps one record across domains for the User or someone in their family. Contractors are Vendors, even when names match. Check Family member names and aliases together. If several match, ask which Family member and use the id. A pronoun alone never creates a Family member. Only the Family member marked `is_user` speaks as “I”. The mark gives no access. Store stated tastes by slug under `data.dining.likes`, `data.dining.dislikes` and `data.dining.preparation`.
+- **Restaurants:** `save_restaurant` requires an id and only corrects an existing branch. Creation belongs with the first recorded meal (issue 85). Match the name and street address together, ignoring case. Moving to an address another Restaurant uses under a different name needs `confirm_distinct`. A Restaurant is separate from a Vendor, even under the same name.
+- **Changes to Family members and Restaurants:** `delete_record` takes an unused Restaurant or Family member. `undo` checks the Restaurant's name and address together, and a Family member's name and `uniqueFlag` separately. That flag is 1 for the User and null for everyone else.
 - **Property:** accepts an id or a name. When omitted, use the one Current property. With none or several, return an error that lists them. Tools decide "current" in code, with today in the configured timezone. The `current_properties` and `inventory` views use the UTC date and are only for `query`. There are three exceptions. `search` with no Property looks through every Property, because a Vendor has none and "who did we use last time" may be at a former Property. Work that names Items can be saved with no Property, as the Work rule below says. And so can a Document attached to a record, as the Documents rule says. A tool that allows one of those goes through `orAtNoProperty` there. A tool gets the Property it works at from `propertyFor` in `packages/core/src/property.ts`, and looks up one a caller named with `propertyNamed` there. Its `property` field is `nameText`, which drops the spaces around what is given.
 - **Spaces and Vendors:** referenced by name, matched ignoring case, created on first use. `spaceOrNew` in `packages/core/src/space.ts` and `vendorOrNew` in `vendor.ts` find one or hand back the step that creates it, which goes in the caller's batch. A Space is one at a Property, so a tool settles the Property first.
 - **Categories:** must already exist. An unknown one is an error that lists the closest matches, or the top-level Categories when none is close, through `categoryAmong` in `packages/core/src/category.ts`. `save_category` is the only tool that makes one.

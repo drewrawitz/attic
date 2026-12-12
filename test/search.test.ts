@@ -40,7 +40,17 @@ test(
               type: "array",
               items: {
                 type: "string",
-                enum: ["item", "work", "project", "vendor", "space", "note", "document"],
+                enum: [
+                  "item",
+                  "work",
+                  "project",
+                  "vendor",
+                  "space",
+                  "note",
+                  "document",
+                  "restaurant",
+                  "family_member",
+                ],
               },
             }),
             property: optional({ type: "string" }),

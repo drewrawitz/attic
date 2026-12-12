@@ -16,7 +16,7 @@ const asking = (
   body: (get: (type: string, id: string) => Promise<Answer<Fields>>) => Promise<void>,
 ) => calling<Fields>("get_record")((call) => body((type, id) => call({ type, id })));
 
-const TYPES = [
+const HOUSEHOLD_TYPES = [
   "property",
   "space",
   "item",
@@ -27,6 +27,7 @@ const TYPES = [
   "schedule",
   "note",
 ];
+const TYPES = [...HOUSEHOLD_TYPES, "restaurant", "family_member"];
 
 test(
   "a signed-in client is told what get_record takes, and that it only reads",
@@ -123,7 +124,7 @@ test(
 
 // One record of each type, with the part of it that its own statement builds.
 test(
-  "get_record reads a record of every type on D1",
+  "get_record reads a record of every household type on D1",
   asking(async (get) => {
     const trim = {
       brand: "Sherwin-Williams",
@@ -219,7 +220,7 @@ test(
         },
       ],
     ];
-    expect(records.map(([type]) => type)).toEqual(TYPES);
+    expect(records.map(([type]) => type)).toEqual(HOUSEHOLD_TYPES);
 
     for (const [type, id, has] of records) {
       expect(await get(type, id), type).toMatchObject({ type, changes: [], ...has });

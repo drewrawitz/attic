@@ -143,10 +143,11 @@ it.effect("each type says which columns no two records can share, as its table h
                   FROM (SELECT name FROM pragma_index_info(made.name) ORDER BY seqno)) AS columns
           FROM pragma_index_list(${shape.table}) AS made
          WHERE made.origin = 'u'`;
-      expect(
-        indexes.map(({ columns }) => JSON.parse(columns)),
-        type,
-      ).toEqual(shape.unique === undefined ? [] : [shape.unique]);
+      const keys = shape.unique === undefined ? [] : [shape.unique];
+      if (shape.uniqueFlag !== undefined) keys.push([shape.uniqueFlag]);
+      expect(indexes.map(({ columns }) => columns).sort(), type).toEqual(
+        keys.map((columns) => JSON.stringify(columns)).sort(),
+      );
     }
   }).pipe(Effect.provide(TestDatabase)),
 );

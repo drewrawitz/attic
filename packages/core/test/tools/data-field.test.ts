@@ -4,10 +4,12 @@ import type { Tool } from "../../src/tool.ts";
 import { getSchema } from "../../src/tools/get-schema.ts";
 import { logWork } from "../../src/tools/log-work.ts";
 import { saveCategory } from "../../src/tools/save-category.ts";
+import { saveFamilyMember } from "../../src/tools/save-family-member.ts";
 import { saveItem } from "../../src/tools/save-item.ts";
 import { saveProject } from "../../src/tools/save-project.ts";
 import { saveProperty } from "../../src/tools/save-property.ts";
 import { saveQuote } from "../../src/tools/save-quote.ts";
+import { saveRestaurant } from "../../src/tools/save-restaurant.ts";
 import { saveSpace } from "../../src/tools/save-space.ts";
 import { saveVendor } from "../../src/tools/save-vendor.ts";
 import { call } from "../call.ts";
@@ -23,6 +25,8 @@ const SAVES: ReadonlyArray<readonly [tool: Tool, kind: string]> = [
   [logWork, "work"],
   [saveProject, "project"],
   [saveQuote, "quote"],
+  [saveRestaurant, "restaurant"],
+  [saveFamilyMember, "family_member"],
 ];
 
 // What a client reads about a tool's `data` field.

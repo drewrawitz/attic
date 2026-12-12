@@ -2,6 +2,7 @@
 // and the lists the views build. A tool that builds a JSON column of its own adds its name.
 const JSON_COLUMNS = new Set([
   "data",
+  "aliases",
   "before",
   "after",
   "items",

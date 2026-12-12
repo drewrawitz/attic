@@ -16,7 +16,7 @@ import { readRecord } from "./get-record.ts";
 
 const NO_NAME = "Give a name to create a Vendor, or the id of the Vendor to update.";
 
-const DESCRIPTION = `Creates or updates a Vendor: any business or person the User pays, buys from, or gets a Quote from, such as a contractor, a store, a landlord, an HOA, or an insurer. Someone the User sells or gives things to is not a Vendor.
+const DESCRIPTION = `Creates or updates a Vendor: any business or person the User pays, buys from, or gets a Quote from, such as a contractor, a store, a landlord, an HOA, or an insurer. Someone the User sells or gives things to is not a Vendor. Use save_family_member for the User and their family, even if a Vendor has the same name.
 
 There is one Vendor for each name, whatever the name's case, which is ignored for the letters a to z. So without an id, the name says which Vendor it is: if one already has that name it is updated, and otherwise a new one is created. With an id, the Vendor with that id is updated, and a name is its new name. So to rename a Vendor, give its id and the new name.
 
