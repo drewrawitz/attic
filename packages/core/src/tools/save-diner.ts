@@ -68,19 +68,17 @@ export const saveDiner = defineTool({
           message: "Give a name to create a Diner, or the id of the Diner to update.",
         });
       }
-      const self = name !== undefined && firstPerson(name);
-      if (
-        aliases?.some(pronoun) ||
-        (name !== undefined && pronoun(name) && (id !== undefined || !self))
-      ) {
+      const self = id === undefined && name !== undefined && firstPerson(name);
+      if (aliases?.some(pronoun) || (!self && name !== undefined && pronoun(name))) {
         return yield* new ToolError({
           message: "A pronoun alone cannot name a Diner. Give a name or use the Diner's id.",
         });
       }
 
       // A name can also be someone else's alias. Check both before choosing anyone.
+      const user = sql<Diner>`SELECT id, name, is_user FROM diners WHERE is_user = 1`;
       const matches = self
-        ? yield* sql<Diner>`SELECT id, name, is_user FROM diners WHERE is_user = 1`
+        ? yield* user
         : yield* sql<Diner>`
             SELECT id, name, is_user FROM diners
              WHERE id = ${id ?? null} OR name = ${name ?? null}
@@ -88,8 +86,8 @@ export const saveDiner = defineTool({
                   SELECT 1 FROM json_each(diners.aliases) WHERE value = ${name ?? null} COLLATE NOCASE))
              ORDER BY name`;
       const was = id === undefined ? matches[0] : matches.find((row) => row.id === id);
-      if (id !== undefined && was === undefined) return yield* noRecord("diner", id);
-      if (self && was === undefined) {
+      if (id !== undefined && !was) return yield* noRecord("diner", id);
+      if (self && !was) {
         return yield* new ToolError({
           message: "No Diner represents the User yet. Give a name with is_user: true first.",
         });
@@ -103,15 +101,15 @@ export const saveDiner = defineTool({
         });
       }
       if (is_user && !was?.is_user) {
-        const [other] = yield* sql<Diner>`SELECT id, name, is_user FROM diners WHERE is_user = 1`;
-        if (other !== undefined) {
+        const [other] = yield* user;
+        if (other) {
           return yield* new ToolError({
             message: `Diner ${candidate(other)} already represents the User. To switch, set is_user to false on that Diner first.`,
           });
         }
       }
 
-      const newName = was !== undefined && id === undefined ? undefined : name;
+      const newName = was && id === undefined ? undefined : name;
       const record = {
         type: "diner",
         id: was?.id ?? (yield* (yield* Ids).next),
@@ -119,10 +117,10 @@ export const saveDiner = defineTool({
       } as const;
       const columns = definedColumns({
         name: newName,
-        aliases: aliases === undefined ? undefined : JSON.stringify(aliases),
+        aliases: JSON.stringify(aliases),
         is_user: is_user === undefined ? undefined : is_user ? 1 : null,
       });
-      const save = was === undefined ? insertRow : updateRow;
+      const save = was ? updateRow : insertRow;
       const reply = yield* runSave([save(sql, record, columns, data)]);
       return { ...reply, record: yield* readRecord(record.type, record.id) };
     }),

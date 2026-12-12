@@ -83,7 +83,7 @@ _Avoid_: Reminder, task, to-do, recurrence
 ### Dining
 
 **Restaurant**:
-One establishment at a particular location. Two branches with the same name are two Restaurants. Saving a Restaurant says nothing about whether anyone has eaten there.
+One establishment at a particular location. Two branches with the same name are two Restaurants. Only a Visit puts a meal on record.
 _Avoid_: Property, Vendor
 
 **Diner**:

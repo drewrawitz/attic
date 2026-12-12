@@ -85,7 +85,7 @@ const PIECES = [
   ownFields("vendor", "vendors", ["name", "role", "data"]),
   ownFields("space", "spaces", ["name", "data"]),
   ownFields("note", "notes", ["body", "data"]),
-  ownFields("restaurant", "restaurants", ["name", "address", "reason", "data"]),
+  ownFields("restaurant", "restaurants", ["name", "address", "data"]),
   // For "I" alone the only Diner is the User, not everyone with an i in their name.
   `${ownFields("diner", "diners", ["name", "data"])} WHERE ?5 IS NULL`,
   `SELECT 'diner', diners.id, 'aliases', alias.key, alias.value
@@ -185,7 +185,7 @@ WITH
        AND (?4 IS NULL OR record.property_id = ?4)
   )
 SELECT page.position, page.type, page.id, page.name_field, page.property, page.status, page.date,
-       restaurant.address, restaurant.wishlist, restaurant.closed, diner.is_user,
+       restaurant.address, diner.is_user,
        iif(length(page.name) > ${EXCERPT},
            substr(page.name, 1, ${EXCERPT}) || '…', page.name) AS name,
        page.field, page.ref, document.title AS document,
@@ -214,8 +214,6 @@ interface Row {
   readonly status: string | null;
   readonly date: string | null;
   readonly address: string | null;
-  readonly wishlist: number | null;
-  readonly closed: number | null;
   readonly is_user: number | null;
   readonly field: string;
   readonly ref: string | null;
@@ -285,9 +283,7 @@ const result = (rows: Arr.NonEmptyReadonlyArray<Row>) => {
     property: record.property,
     ...(record.status === null ? {} : { status: record.status }),
     ...(record.date === null ? {} : { date: record.date }),
-    ...(record.type === "restaurant"
-      ? { address: record.address, wishlist: record.wishlist, closed: record.closed }
-      : {}),
+    ...(record.type === "restaurant" ? { address: record.address } : {}),
     ...(record.type === "diner" ? { is_user: record.is_user } : {}),
     ...(attached.length > 0 ? { attached_to: attached } : {}),
     ...(Object.keys(matched).length === 0 ? {} : { matched }),
@@ -298,7 +294,7 @@ export const search = defineTool({
   name: "search",
   description: `Finds records by words: Items, Work, Projects, Vendors, Spaces, Notes, Documents, Restaurants and Diners. Every word must be somewhere in the record, and the words can be in different places of it: its name or title, its description, its \`data\`, the text of its Documents, or the name of its Category, Space, or Vendor. So \`samsung kitchen\` finds the Samsung fridge in the Kitchen. An Item is found by every Category it sits under, parents included. A Vendor's role counts with its name, so \`plumber\` finds the Work a plumber did. A Note or a Document is also found by the name of what it is attached to. \`data\` is searched as text, keys included, so \`paint\` finds every Space with paint on record. A word matches anywhere in a text, so \`plumb\` finds both plumber and plumbing, and case is ignored for the letters a to z. Give a few words, not a sentence. With no property, every Property is searched, former ones included. Each result has the record's type, id, name or title, and Property. A Note has its body, an Item its status, and Work its date. Work comes newest first by that date as text, so Work dated only 2023 comes after Work dated 2023-06-12. A Note or a Document says what it is attached to. \`matched\` shows where else the words were found. A long text is cut to the part around the first word found in it. Pass a result's type and id to get_record for the whole record. At most ${MOST_RESULTS} records come back, with a note when there were more.
 
-Look up a Restaurant by name, street address or recommendation without recording a Visit. Each branch shows its address, wishlist and closed marks. Find Diners by name or alias. For the User's Diner, give types ["diner"] and words "I". Check ambiguous matches with the User before assigning an opinion. A Property filter excludes all dining records.`,
+Look up a Restaurant by name or street address without saving anything. Each branch shows its address. Find Diners by name or alias. For the User's Diner, give types ["diner"] and words "I". Check ambiguous matches with the User before assigning an opinion. A Property filter excludes all dining records.`,
   input: Schema.Struct({
     words: Schema.String.annotate({
       description: "The words to look for, with spaces between them. Every one must be found.",

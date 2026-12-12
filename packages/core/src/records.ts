@@ -347,17 +347,7 @@ export const SHAPES = {
   },
   restaurant: {
     table: "restaurants",
-    columns: [
-      "id",
-      "name",
-      "address",
-      "wishlist",
-      "reason",
-      "closed",
-      "data",
-      "created_at",
-      "updated_at",
-    ],
+    columns: ["id", "name", "address", "data", "created_at", "updated_at"],
     links: [],
     namedBy: "name",
     pointerColumns: {},

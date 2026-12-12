@@ -658,11 +658,9 @@ const READS_PER_STATEMENT = 10;
 const whatBlocks = Effect.fnUntraced(function* (toUndo: string, touched: ReadonlyArray<Touched>) {
   const reads = EVERY_READ.filter(({ type, outcomes }) => pick(touched, type, outcomes).length > 0);
   const sql = yield* SqlClient.SqlClient;
-  const results: { kind: Kind; list: string | undefined }[] = [];
+  const results: { kind: Kind; list: string }[] = [];
   for (const group of Arr.chunksOf(reads, READS_PER_STATEMENT)) {
-    const [row = {}] = yield* sql.unsafe<Readonly<Record<string, string>>>(together(group), [
-      toUndo,
-    ]);
+    const [row] = yield* sql.unsafe<Record<string, string>>(together(group), [toUndo]);
     group.forEach(({ kind }, at) => results.push({ kind, list: row[`read_${at}`] }));
   }
   const found = <Row extends Listed>(kind: Kind) =>
@@ -718,43 +716,33 @@ const refuseMissing = (missing: ReadonlyArray<Pointer>) => {
 // no two records can share, such as a Document's file. The unique index would turn it away,
 // with no word on which record has it.
 const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: ReadonlyArray<NameHeld>) {
-  const holdsOf = (type: RecordType) => {
+  const conflicts = Object.groupBy(held, ({ type, flag }) => {
     const shape: RecordShape = SHAPES[type];
-    return shape.uniqueHolds;
-  };
+    return flag ? "flag" : (shape.uniqueHolds ?? "name");
+  });
+  const { flag = [], "name and address": branches = [], file = [], name: byName = [] } = conflicts;
   const holder = ({ type, holder_id, holder_name }: NameHeld) =>
     named({ type, id: holder_id, name: holder_name });
   yield* refuseFor(
-    held.flatMap((record) =>
-      record.flag === null
-        ? []
-        : [
-            `The ${named(record)} would have \`${record.flag}\` set again. Set it to false on the ${holder(record)} first.`,
-          ],
+    flag.map(
+      (record) =>
+        `The ${named(record)} would have \`${record.flag}\` set again. Set it to false on the ${holder(record)} first.`,
     ),
     "two Diners would represent the User:",
   );
   yield* refuseFor(
-    held
-      .filter(({ type }) => holdsOf(type) === "name and address")
-      .map(
-        (record) =>
-          `The ${named(record)} would have the same name and address as the ${holder(record)}.`,
-      ),
+    branches.map(
+      (record) =>
+        `The ${named(record)} would have the same name and address as the ${holder(record)}.`,
+    ),
     "a Restaurant already has that name at that address. Correct the other Restaurant first or undo its Change:",
   );
   // A Document's file is not its name, and nothing changes it. So the other Document was made
   // after this one was taken out, by a Change that can be undone first.
   yield* refuseFor(
-    held.flatMap((record) => {
-      const holds = holdsOf(record.type);
-      return holds === undefined
-        ? []
-        : [`The ${named(record)} would have the same ${holds} as the ${holder(record)}.`];
-    }),
+    file.map((record) => `The ${named(record)} would have the same file as the ${holder(record)}.`),
     "a record would come back with what another record has now, and no two records can have the same. Undo the Change that made the other record first:",
   );
-  const byName = held.filter(({ type }) => holdsOf(type) === undefined);
   // The record that has the name can be one this Change wrote: the Change took the name from
   // one record and gave it to another. Rows come back before rows go out, so the name cannot
   // go back, and there is no Change to undo first: it is this one.
