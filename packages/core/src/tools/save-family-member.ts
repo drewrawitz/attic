@@ -17,7 +17,7 @@ import { readRecord } from "./get-record.ts";
 
 const DESCRIPTION = `Saves the User or another Family member by name. Use save_vendor for contractors and other service providers. A Family member needs no Property or meal. Saving one grants no access to Attic.
 
-Without an id, an exact name or alias match updates that Family member, ignoring case for a to z. If several match, check the candidates with the User and give an id. With an id, a name renames that Family member. Mark the User once with is_user: true. In later conversations, search with types ["family_member"] and words "I" to find them.
+Without an id, an exact name or alias match updates that Family member, ignoring case for a to z. If several match, check the candidates with the User and give an id. A name that matches no one creates a new Family member, so before saving someone by a relationship such as "my daughter", search with types ["family_member"]. If that finds the person, add the relationship to their aliases by id. With an id, a name renames that Family member. Mark the User once with is_user: true. In later conversations, search with types ["family_member"] and words "I" to find them.
 
 Leave out a field or send null to keep it. Save only stated tastes in data.dining, never guesses from Reviews. To remove just one like, send data: {"dining":{"likes":{"citrus":null}}}. The reply includes the Change id and the Family member as get_record returns it.`;
 
