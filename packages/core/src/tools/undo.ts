@@ -34,8 +34,8 @@ An undo is refused, and nothing is written, when it would lose something, or lea
 - The Change was undone already. The error says which Change undid it.
 - A record it would take out is in use, because another record points at it now: an Item bought from a Vendor the Change made, or a Note added to an Item it created. The error names what uses it. Point those records elsewhere first, or undo the Changes that made them use it.
 - A record it would bring back pointed at one that is not there now, such as an Item whose Vendor was taken out by another undo. The error says which record is missing and which Change took it out. Undo that Change first.
-- A record it would bring back had a name that another record has now, where no two can share one: a Property, a Vendor, a Person, a Restaurant at its address, a Space at its Property, or a Quote, of which a Project has one from each Vendor. The error names both. Rename the other record first, or undo the Change that made it.
-- Two People would represent the User. Set \`is_user\` to false on the other Person first.
+- A record it would bring back had a name that another record has now, where no two can share one: a Property, a Vendor, a Family member, a Restaurant at its address, a Space at its Property, or a Quote, of which a Project has one from each Vendor. The error names both. Rename the other record first, or undo the Change that made it.
+- Two Family members would represent the User. Set \`is_user\` to false on the other Family member first.
 - A Category it would bring back would be under one that is under it, however far down, which is a loop: its parent was cleared, that parent was put under it, and the clearing is being undone. The error names every Category in the loop. Take one of the others out from under its parent first, with save_category, or undo the Change that put it there.
 - A record it would move back to another Property has had a Note added to it since. A save that moves a record moves its Notes, and an undo would leave this one where it is. The error names the Note and the Change that added it. Undo that Change first, and then this one.
 - A Note it would bring back is on a record that is elsewhere now, so the Note would come back at a Property its record is not at. The error names both, and the Change that moved the record, when one did. Undo that Change first, or move the record back.
@@ -728,7 +728,7 @@ const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: Readon
       (record) =>
         `The ${named(record)} would have \`${record.flag}\` set again. Set it to false on the ${holder(record)} first.`,
     ),
-    "two People would represent the User:",
+    "two Family members would represent the User:",
   );
   yield* refuseFor(
     branches.map(

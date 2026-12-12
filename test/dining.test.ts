@@ -13,7 +13,7 @@ const asClient = asClientWith(
      SELECT change_id FROM change_records
       WHERE json_extract(coalesce(after, before), '$.name') ${OURS})`,
     `DELETE FROM restaurants WHERE name ${OURS}`,
-    `DELETE FROM people WHERE name ${OURS}`,
+    `DELETE FROM family_members WHERE name ${OURS}`,
     `DELETE FROM vendors WHERE name ${OURS}`,
   ),
 );
@@ -101,8 +101,9 @@ test(
         preparation: { dressing: "on the side" },
       };
       const data = { dining };
+      const vendor = made(yield* call("save_vendor", { name: "Testplate One", role: "plumber" }));
       const id = made(
-        yield* call("save_person", {
+        yield* call("save_family_member", {
           name: "Testplate One",
           is_user: true,
           data,
@@ -110,17 +111,23 @@ test(
         }),
       );
       const other = made(
-        yield* call("save_person", { name: "Testplate Six", aliases: [" regular ", "Teammate"] }),
+        yield* call("save_family_member", {
+          name: "Testplate Six",
+          aliases: [" regular ", "Teammate"],
+        }),
       );
-      const person = { type: "person", id };
-      const find = (words: string) => call("search", { words, types: ["person"] });
+      const member = { type: "family_member", id };
+      const find = (words: string) => call("search", { words, types: ["family_member"] });
+      expect(yield* find("Testplate One")).toMatchObject({ results: [member] });
       expect(yield* find("I")).toMatchObject({ results: [{ id, is_user: 1 }] });
       expect(yield* find("teammate")).toMatchObject({
         results: [{ id: other, matched: { aliases: ["Teammate"] } }],
       });
       expect(yield* find("REGULAR")).toMatchObject({ results: [{ id }, { id: other }] });
-      expect((yield* call("save_person", { name: "Regular", data })).refused).toContain(other);
-      const edit = yield* call("save_person", {
+      expect((yield* call("save_family_member", { name: "Regular", data })).refused).toContain(
+        other,
+      );
+      const edit = yield* call("save_family_member", {
         name: " testplate ONE ",
         data: { dining: { likes: { rice: null } } },
       });
@@ -128,26 +135,31 @@ test(
         dining: { ...dining, likes: { herbs: "fresh" } },
       });
       expect(yield* call("undo", { change_id: edit.change_id })).toMatchObject({
-        restored: [person],
+        restored: [member],
       });
-      expect(yield* call("get_record", person)).toMatchObject({
+      expect(yield* call("get_record", member)).toMatchObject({
         data,
         aliases: ["Regular"],
         is_user: 1,
       });
-      const removed = yield* call("delete_record", person);
-      const switchTo = yield* call("save_person", { id: other, is_user: true });
+      const removed = yield* call("delete_record", member);
+      expect(yield* call("get_record", { type: "vendor", id: vendor })).toMatchObject({
+        name: "Testplate One",
+        role: "plumber",
+        changes: [{ tool: "save_vendor" }],
+      });
+      const switchTo = yield* call("save_family_member", { id: other, is_user: true });
       const restore = call("undo", { change_id: removed.change_id });
-      expect((yield* restore).refused).toContain("two People would represent the User");
+      expect((yield* restore).refused).toContain("two Family members would represent the User");
       yield* call("undo", { change_id: switchTo.change_id });
-      expect(yield* restore).toMatchObject({ put_back: [person] });
+      expect(yield* restore).toMatchObject({ put_back: [member] });
       expect(yield* find("I")).toMatchObject({ results: [{ id }] });
       yield* householdCommand("load");
       expect(
         yield* call("search", {
           words: "Regular",
           property: "Maple Street house",
-          types: ["person"],
+          types: ["family_member"],
         }),
       ).toEqual({ results: [] });
     }),
@@ -155,12 +167,14 @@ test(
 );
 
 // No one tool creates and updates every type. Give undo just enough of each snapshot to
-// exercise every check on D1. A Person in a later group must still block the whole undo.
+// exercise every check on D1. A Family member in a later group must still block the whole undo.
 test(
-  "D1 can check every kind of undo conflict and name the Person who already represents the User",
+  "D1 can check every kind of undo conflict and name the Family member who already represents the User",
   asClient((call) =>
     Effect.gen(function* () {
-      const holder = made(yield* call("save_person", { name: "Testplate Holder", is_user: true }));
+      const holder = made(
+        yield* call("save_family_member", { name: "Testplate Holder", is_user: true }),
+      );
       const change = "testplate-all-types";
       yield* onDatabase(
         `INSERT INTO changes (id, tool) VALUES ('${change}', 'test')`,
@@ -170,7 +184,7 @@ test(
             name: label,
             title: label,
             body: label,
-            is_user: type === "person" ? 1 : undefined,
+            is_user: type === "family_member" ? 1 : undefined,
           });
           return `INSERT INTO change_records (change_id, entity_type, entity_id, before, after) VALUES
             ('${change}', '${type}', 'testplate-new-${type}', NULL, '${snapshot}'),

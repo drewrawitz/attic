@@ -17,17 +17,17 @@ export const RECORD_TYPES = [
   "note",
   "document",
   "restaurant",
-  "person",
+  "family_member",
 ] as const;
 
 export type RecordType = (typeof RECORD_TYPES)[number];
 
 /**
- * A type as the glossary writes it: Item, Space. A Schedule is a type no tool writes yet, and
+ * A type as the glossary writes it: Item, Family member. A Schedule is a type no tool writes yet, and
  * an error can name one all the same.
  */
 export const term = (type: RecordType | "schedule") =>
-  `${type.charAt(0).toUpperCase()}${type.slice(1)}`;
+  `${type.charAt(0).toUpperCase()}${type.slice(1).replaceAll("_", " ")}`;
 
 /** A set of other records that a record is linked to, kept in a table of its own. */
 export interface LinkSet {
@@ -354,8 +354,8 @@ export const SHAPES = {
     unique: ["name", "address"],
     uniqueHolds: "name and address",
   },
-  person: {
-    table: "people",
+  family_member: {
+    table: "family_members",
     columns: ["id", "name", "aliases", "is_user", "data", "created_at", "updated_at"],
     links: [],
     namedBy: "name",

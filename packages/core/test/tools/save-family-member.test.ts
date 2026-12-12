@@ -3,20 +3,20 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
 import { getRecord } from "../../src/tools/get-record.ts";
-import { savePerson } from "../../src/tools/save-person.ts";
+import { saveFamilyMember } from "../../src/tools/save-family-member.ts";
 import { search } from "../../src/tools/search.ts";
 import { undo } from "../../src/tools/undo.ts";
 import { answer, callAsClient } from "../call.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
-const saving = (input: unknown) => callAsClient(savePerson, input).pipe(Effect.map(answer));
+const saving = (input: unknown) => callAsClient(saveFamilyMember, input).pipe(Effect.map(answer));
 const getting = (id: string) =>
-  callAsClient(getRecord, { type: "person", id }).pipe(Effect.map(answer));
+  callAsClient(getRecord, { type: "family_member", id }).pipe(Effect.map(answer));
 const undoing = (change_id: unknown) => callAsClient(undo, { change_id }).pipe(Effect.map(answer));
 const find = (words: string) =>
-  callAsClient(search, { words, types: ["person"] }).pipe(Effect.map(answer));
-const one = { type: "person", id: "id-0001", name: "Seat One" };
-const two = { type: "person", id: "id-0003", name: "Seat Six" };
+  callAsClient(search, { words, types: ["family_member"] }).pipe(Effect.map(answer));
+const one = { type: "family_member", id: "id-0001", name: "Seat One" };
+const two = { type: "family_member", id: "id-0003", name: "Seat Six" };
 
 it.effect("first use needs only a name, and first person resolves to the User alone", () =>
   Effect.gen(function* () {
@@ -91,25 +91,25 @@ it.effect(
       }
       expect(yield* getting(one.id)).toEqual(before.record);
       expect(yield* getting(two.id)).toEqual(other.record);
-      expect(yield* sql`SELECT count(*) AS n FROM people`).toEqual([{ n: 2 }]);
+      expect(yield* sql`SELECT count(*) AS n FROM family_members`).toEqual([{ n: 2 }]);
       expect((yield* saving({ id: one.id, data })).updated).toEqual([one]);
     }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("pronouns, a missing id and unknown fields cannot create a Person", () =>
+it.effect("pronouns, a missing id and unknown fields cannot create a Family member", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     expect((yield* saving({ name: " THEY " })).refused).toContain("pronoun");
     expect((yield* saving({ name: one.name, aliases: ["them"] })).refused).toContain("pronoun");
     const aliases = Array.from({ length: 51 }, (_, i) => `Seat ${i}`);
     expect((yield* saving({ name: one.name, aliases })).refused).toContain("aliases");
-    expect((yield* saving({ id: "absent", name: one.name })).refused).toContain("no Person");
+    expect((yield* saving({ id: "absent", name: one.name })).refused).toContain("no Family member");
     expect((yield* saving({ name: one.name, property: "test" })).refused).toContain("property");
     expect(yield* sql`SELECT id FROM changes`).toEqual([]);
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("neither a save nor undo can mark a second Person as the User", () =>
+it.effect("neither a save nor undo can mark a second Family member as the User", () =>
   Effect.gen(function* () {
     yield* saving({ name: one.name, is_user: true });
     expect((yield* saving({ name: two.name, is_user: true })).refused).toContain(one.id);
@@ -124,7 +124,7 @@ it.effect("neither a save nor undo can mark a second Person as the User", () =>
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("undo also checks a deleted Person's name independently of the User mark", () =>
+it.effect("undo also checks a deleted Family member's name independently of the User mark", () =>
   Effect.gen(function* () {
     yield* saving({ name: one.name, is_user: true });
     const deleted = answer(yield* callAsClient(deleteRecord, { type: one.type, id: one.id }));

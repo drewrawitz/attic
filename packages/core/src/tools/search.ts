@@ -1,8 +1,8 @@
 import { Array as Arr, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { firstPerson } from "../family-member.ts";
 import { notGone } from "../item.ts";
 import { formatJson } from "../output.ts";
-import { firstPerson } from "../person.ts";
 import { propertyNamed } from "../property.ts";
 import { defineTool, optional, ToolError } from "../tool.ts";
 
@@ -16,7 +16,7 @@ const TYPES = [
   "note",
   "document",
   "restaurant",
-  "person",
+  "family_member",
 ] as const;
 
 // D1 takes at most five SELECTs in one UNION. Its limits page does not say so: a sixth was turned
@@ -46,7 +46,7 @@ const RECORDS = [
   `SELECT 'note', id, 'body', body, property_id, NULL, NULL FROM notes`,
   `SELECT 'document', id, 'title', title, property_id, NULL, NULL FROM documents`,
   `SELECT 'restaurant', id, 'name', name, NULL, NULL, NULL FROM restaurants`,
-  `SELECT 'person', id, 'name', name, NULL, NULL, NULL FROM people`,
+  `SELECT 'family_member', id, 'name', name, NULL, NULL, NULL FROM family_members`,
 ];
 
 // A Vendor as another record shows it: its name, and its role when it has one.
@@ -86,11 +86,11 @@ const PIECES = [
   ownFields("space", "spaces", ["name", "data"]),
   ownFields("note", "notes", ["body", "data"]),
   ownFields("restaurant", "restaurants", ["name", "address", "data"]),
-  // For "I" alone the only Person is the User, not everyone with an i in their name.
-  `${ownFields("person", "people", ["name", "data"])} WHERE ?5 IS NULL`,
-  `SELECT 'person', people.id, 'aliases', alias.key, alias.value
-     FROM people, json_each(people.aliases) AS alias WHERE ?5 IS NULL`,
-  `SELECT 'person', id, 'is_user', NULL, ?5 FROM people WHERE ?5 IS NOT NULL AND is_user = 1`,
+  // For "I" alone the only Family member is the User, not everyone with an i in their name.
+  `${ownFields("family_member", "family_members", ["name", "data"])} WHERE ?5 IS NULL`,
+  `SELECT 'family_member', family_members.id, 'aliases', alias.key, alias.value
+     FROM family_members, json_each(family_members.aliases) AS alias WHERE ?5 IS NULL`,
+  `SELECT 'family_member', id, 'is_user', NULL, ?5 FROM family_members WHERE ?5 IS NOT NULL AND is_user = 1`,
   ownFields("document", "documents", ["title", "text", "data"]),
   `SELECT 'document', documents.id, 'vendors', vendor.id, ${NAMED_VENDOR}
      FROM documents JOIN vendors AS vendor ON vendor.id = documents.vendor_id`,
@@ -185,7 +185,7 @@ WITH
        AND (?4 IS NULL OR record.property_id = ?4)
   )
 SELECT page.position, page.type, page.id, page.name_field, page.property, page.status, page.date,
-       restaurant.address, person.is_user,
+       restaurant.address, member.is_user,
        iif(length(page.name) > ${EXCERPT},
            substr(page.name, 1, ${EXCERPT}) || '…', page.name) AS name,
        page.field, page.ref, document.title AS document,
@@ -198,7 +198,7 @@ SELECT page.position, page.type, page.id, page.name_field, page.property, page.s
   FROM page
   LEFT JOIN documents AS document ON page.field = 'documents' AND document.id = page.ref
   LEFT JOIN restaurants AS restaurant ON page.type = 'restaurant' AND restaurant.id = page.id
-  LEFT JOIN people AS person ON page.type = 'person' AND person.id = page.id
+  LEFT JOIN family_members AS member ON page.type = 'family_member' AND member.id = page.id
  WHERE page.position <= ${MOST_RESULTS + 1}
  ORDER BY page.position, page.field, page.ref`;
 
@@ -284,7 +284,7 @@ const result = (rows: Arr.NonEmptyReadonlyArray<Row>) => {
     ...(record.status === null ? {} : { status: record.status }),
     ...(record.date === null ? {} : { date: record.date }),
     ...(record.type === "restaurant" ? { address: record.address } : {}),
-    ...(record.type === "person" ? { is_user: record.is_user } : {}),
+    ...(record.type === "family_member" ? { is_user: record.is_user } : {}),
     ...(attached.length > 0 ? { attached_to: attached } : {}),
     ...(Object.keys(matched).length === 0 ? {} : { matched }),
   };
@@ -292,9 +292,9 @@ const result = (rows: Arr.NonEmptyReadonlyArray<Row>) => {
 
 export const search = defineTool({
   name: "search",
-  description: `Finds records by words: Items, Work, Projects, Vendors, Spaces, Notes, Documents, Restaurants and People. Every word must be somewhere in the record, and the words can be in different places of it: its name or title, its description, its \`data\`, the text of its Documents, or the name of its Category, Space, or Vendor. So \`samsung kitchen\` finds the Samsung fridge in the Kitchen. An Item is found by every Category it sits under, parents included. A Vendor's role counts with its name, so \`plumber\` finds the Work a plumber did. A Note or a Document is also found by the name of what it is attached to. \`data\` is searched as text, keys included, so \`paint\` finds every Space with paint on record. A word matches anywhere in a text, so \`plumb\` finds both plumber and plumbing, and case is ignored for the letters a to z. Give a few words, not a sentence. With no property, every Property is searched, former ones included. Each result has the record's type, id, name or title, and Property. A Note has its body, an Item its status, and Work its date. Work comes newest first by that date as text, so Work dated only 2023 comes after Work dated 2023-06-12. A Note or a Document says what it is attached to. \`matched\` shows where else the words were found. A long text is cut to the part around the first word found in it. Pass a result's type and id to get_record for the whole record. At most ${MOST_RESULTS} records come back, with a note when there were more.
+  description: `Finds records by words: Items, Work, Projects, Vendors, Spaces, Notes, Documents, Restaurants and Family members. Every word must be somewhere in the record, and the words can be in different places of it: its name or title, its description, its \`data\`, the text of its Documents, or the name of its Category, Space, or Vendor. So \`samsung kitchen\` finds the Samsung fridge in the Kitchen. An Item is found by every Category it sits under, parents included. A Vendor's role counts with its name, so \`plumber\` finds the Work a plumber did. A Note or a Document is also found by the name of what it is attached to. \`data\` is searched as text, keys included, so \`paint\` finds every Space with paint on record. A word matches anywhere in a text, so \`plumb\` finds both plumber and plumbing, and case is ignored for the letters a to z. Give a few words, not a sentence. With no property, every Property is searched, former ones included. Each result has the record's type, id, name or title, and Property. A Note has its body, an Item its status, and Work its date. Work comes newest first by that date as text, so Work dated only 2023 comes after Work dated 2023-06-12. A Note or a Document says what it is attached to. \`matched\` shows where else the words were found. A long text is cut to the part around the first word found in it. Pass a result's type and id to get_record for the whole record. At most ${MOST_RESULTS} records come back, with a note when there were more.
 
-Look up a Restaurant by name or street address without saving anything. Each branch shows its address. Find People by name or alias. To find the User, give types ["person"] and words "I". Check ambiguous matches with the User. A Property filter excludes Restaurants and People.`,
+Look up a Restaurant by name or street address without saving anything. Each branch shows its address. Find Family members by name or alias. To find the User, give types ["family_member"] and words "I". Check ambiguous matches with the User. A Property filter excludes Restaurants and Family members.`,
   input: Schema.Struct({
     words: Schema.String.annotate({
       description: "The words to look for, with spaces between them. Every one must be found.",

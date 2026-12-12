@@ -10,9 +10,9 @@ Attic is a personal, self-hosted record of the things its User wants to remember
 The one person an Attic deployment belongs to.
 _Avoid_: Owner (it reads as owning the Property, and a renter is still the User), household, account
 
-**Person** (plural **People**):
-Someone the User keeps a record of, such as a household member. The same Person can appear across domains. At most one Person represents the User. Recording a Person grants no access to Attic.
-_Avoid_: Account, profile
+**Family member**:
+The User or someone in their family, whether or not they live together. Each has one record across domains. At most one Family member represents the User. Recording a Family member grants no access to Attic. A contractor is a Vendor, even when a Family member has the same name.
+_Avoid_: Account, profile, contact
 
 ### Places
 
@@ -58,7 +58,7 @@ _Avoid_: Consumable, supply, accessory
 A named group of Items from one shared, nestable list. Every Item has exactly one primary Category and may have extra ones.
 _Avoid_: Tag, type, label
 
-### Work and people
+### Work and Vendors
 
 **Work**:
 Something already done to a Property or to Items: a repair, maintenance, an improvement, or an inspection. Work is always finished; anything planned or in progress belongs to a Project.
@@ -97,7 +97,7 @@ One recorded meal from a Restaurant, including takeout. A plan to eat there does
 _Avoid_: Reservation, session
 
 **Dish**:
-Something a Restaurant serves, including a drink. A Person can want to try a Dish before anyone has ordered it.
+Something a Restaurant serves, including a drink. A Family member can want to try a Dish before anyone has ordered it.
 _Avoid_: Item, Order
 
 **Order**:
@@ -105,7 +105,7 @@ One Dish ordered on one Visit, as the menu described and priced it then. A share
 _Avoid_: Dish, entire meal
 
 **Review**:
-One Person's opinion of an Order or a Visit. It can include a rating, their own words, or whether they would order it again or return. Two People can give different Reviews of the same Order.
+One Family member's opinion of an Order or a Visit. It can include a rating, their own words, or whether they would order it again or return. Two Family members can give different Reviews of the same Order.
 _Avoid_: A shared score, an inferred preference
 
 ### Paperwork

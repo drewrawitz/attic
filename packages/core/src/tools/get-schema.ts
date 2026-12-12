@@ -111,7 +111,7 @@ export const DATA_KEYS = {
     url: "The Restaurant's website.",
     phone: "The phone number of this branch.",
   },
-  person: {
+  family_member: {
     dining:
       'Stated tastes only: `likes`, `dislikes` and `preparation`, each keyed by slug, such as {"preparation":{"sauce":"on the side"}}. Set one slug to null to remove it. Never infer a preference from a Review.',
   },

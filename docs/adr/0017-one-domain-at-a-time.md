@@ -12,6 +12,6 @@ The home came first. Dining (issue 80) poses a different question: “What did I
 ## Consequences
 
 - A dining record needs no Property, even when there is exactly one Current property. A move must not change the history of a meal.
-- A Person has the same identity across domains. Keep names and aliases on the Person and stated food preferences under `data.dining`. Recording a Person grants no access.
+- A Family member has the same identity across domains. Keep names and aliases on the Family member and stated food preferences under `data.dining`. Recording a Family member grants no access.
 - Reuse the existing search, Documents, and atomic writes with undo (ADRs 0006, 0008, 0011). Share a rule across domains only when it means the same thing in both.
 - Attic stores what the User reports. The client can recommend a Dish from past Reviews without turning a pattern it noticed into a stated preference.
