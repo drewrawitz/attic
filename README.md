@@ -2,9 +2,13 @@
   <img src="docs/assets/logo.png" alt="Attic" width="220">
 </h1>
 
-A personal, self-hosted record of the places its User lives and everything in them: repairs and improvements with receipts, vendors, maintenance schedules, appliance models and part numbers, paint colors, and a catalog of belongings for insurance and resale.
+Attic is a personal, self-hosted record of the things you want to remember about your life.
 
-Attic has no app. It is a remote MCP server on Cloudflare (Workers, D1, R2, KV) that the User's own AI clients connect to. One deployment serves one User.
+It starts at home. Save repairs and receipts, appliance models and part numbers, paint colors, and a catalog of your belongings. Later, ask your AI client, “Who fixed the sink last time?” or “Which filter fits the fridge?”
+
+Attic grows [one domain at a time](docs/adr/0017-one-domain-at-a-time.md). [Dining](https://github.com/drewrawitz/attic/issues/80) starts with Restaurants and Diners. Save a recommendation for a particular branch or remember how someone likes their food. Looking up a Restaurant never records a Visit, and saving a Diner gives them no access. Meal recaps are still to come.
+
+Attic has no app. Your own AI clients connect to a remote MCP server on Cloudflare (Workers, D1, R2, KV). One deployment serves one User.
 
 ## Layout
 
@@ -71,7 +75,7 @@ vp run ready
 
 ### The made-up household
 
-`household/records.ts` holds one small set of made-up records: two Properties, a fridge with a water filter, a plumber, an outdoor lighting Project with two Quotes, and enough else to give each question in `AGENTS.md` an answer. Nothing in it is real, and every id in it starts with `seed-`.
+`household/records.ts` holds one small set of made-up records: two Properties, a fridge with a water filter, a plumber, an outdoor lighting Project with two Quotes, and enough else to answer the household questions in `AGENTS.md`. Nothing in it is real, and every id in it starts with `seed-`.
 
 The tests load it themselves. To look at it from a client, load it into a stage's database, and remove it when you are done:
 

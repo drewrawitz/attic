@@ -16,6 +16,8 @@ export const RECORD_TYPES = [
   "work",
   "note",
   "document",
+  "restaurant",
+  "diner",
 ] as const;
 
 export type RecordType = (typeof RECORD_TYPES)[number];
@@ -126,7 +128,9 @@ export interface RecordShape {
    * Two Documents can have one title, so an error that says one would have the other's name
    * would be wrong.
    */
-  readonly uniqueHolds?: string;
+  readonly uniqueHolds?: "file" | "name and address";
+  /** A separate UNIQUE column that only one row may set. Other rows leave it null. */
+  readonly uniqueFlag?: string;
 }
 
 /**
@@ -340,6 +344,34 @@ export const SHAPES = {
     // The same file is never stored twice.
     unique: ["sha256"],
     uniqueHolds: "file",
+  },
+  restaurant: {
+    table: "restaurants",
+    columns: [
+      "id",
+      "name",
+      "address",
+      "wishlist",
+      "reason",
+      "closed",
+      "data",
+      "created_at",
+      "updated_at",
+    ],
+    links: [],
+    namedBy: "name",
+    pointerColumns: {},
+    unique: ["name", "address"],
+    uniqueHolds: "name and address",
+  },
+  diner: {
+    table: "diners",
+    columns: ["id", "name", "aliases", "is_user", "data", "created_at", "updated_at"],
+    links: [],
+    namedBy: "name",
+    pointerColumns: {},
+    unique: ["name"],
+    uniqueFlag: "is_user",
   },
 } as const satisfies Readonly<Record<RecordType, RecordShape>>;
 
@@ -577,7 +609,11 @@ const linked = ({ table, from, to, typeColumn }: LinkSet) =>
 export const snapshot = ({ columns, links }: RecordShape) =>
   jsonObject([
     ...columns.map(
-      (column) => [column, column === "data" ? "json(record.data)" : `record.${column}`] as const,
+      (column) =>
+        [
+          column,
+          column === "data" || column === "aliases" ? `json(record.${column})` : `record.${column}`,
+        ] as const,
     ),
     ...links.map((link) => [link.name, linked(link)] as const),
   ]);

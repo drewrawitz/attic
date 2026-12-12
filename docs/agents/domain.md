@@ -2,7 +2,7 @@
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase.
 
-**Layout: single-context.** One `GLOSSARY.md` and one `docs/adr/` at the repo root cover the whole workspace (`apps/*`, `packages/*`, `tools/*`).
+**Layout:** One `GLOSSARY.md` and one `docs/adr/` at the repo root cover all domains. Put a domain's terms together in the glossary and define shared terms once (ADR 0017).
 
 ## Before exploring, read these
 

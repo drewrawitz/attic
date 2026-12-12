@@ -104,6 +104,19 @@ export const DATA_KEYS = {
   quote: {
     includes: "What the amount covers.",
   },
+  restaurant: {
+    cuisine: "What this Restaurant serves.",
+    neighborhood: "The neighborhood of this branch.",
+    menu_url: "A verified link to this branch's menu.",
+    url: "The Restaurant's website.",
+    phone: "The phone number of this branch.",
+  },
+  diner: {
+    likes:
+      'Stated likes by slug, such as {"citrus": "especially lemon"}. Set one slug to null to remove it.',
+    dislikes: "Stated dislikes by slug. Never infer a preference from a Review.",
+    preparation: 'Stated preparation preferences by slug, such as {"sauce": "on the side"}.',
+  },
 };
 
 /**

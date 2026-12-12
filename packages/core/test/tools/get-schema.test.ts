@@ -131,6 +131,8 @@ it.effect("get_schema publishes the well-known data keys for each kind of record
       category: ["expects"],
       project: ["goal"],
       quote: ["includes"],
+      restaurant: ["cuisine", "neighborhood", "menu_url", "url", "phone"],
+      diner: ["likes", "dislikes", "preparation"],
     });
 
     const missingFrom = (text: string | undefined, words: ReadonlyArray<string>) =>
