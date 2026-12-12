@@ -33,27 +33,27 @@ interface Category {
 
 const published = call(getSchema, {}).pipe(Effect.map(({ text }) => JSON.parse(text) as Published));
 
-// The names the migrations create.
-const created = (kind: "TABLE" | "VIEW") =>
-  migrations
-    .flatMap((migration) => [...migration.matchAll(new RegExp(`^CREATE ${kind} (\\w+)`, "gm"))])
-    .map((match) => match[1])
-    .sort();
-
-const names = (definitions: ReadonlyArray<Definition>) =>
+const names = (definitions: ReadonlyArray<{ name: string }>) =>
   definitions.map(({ name }) => name).sort();
 
 it.effect("get_schema returns every table and view in the migrations, and no others", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // A later migration can rename or drop a table. Check the final schema.
+    const tablesBefore = yield* sql<{
+      name: string;
+    }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`;
+    const viewsBefore = yield* sql<{
+      name: string;
+    }>`SELECT name FROM sqlite_master WHERE type = 'view'`;
     // D1 and Alchemy keep tables of their own beside Attic's.
     yield* sql`CREATE TABLE _cf_METADATA (key INTEGER PRIMARY KEY, value BLOB)`;
     yield* sql`CREATE TABLE __alchemy_migrations (id INTEGER PRIMARY KEY, hash TEXT NOT NULL)`;
 
     const { tables, views } = yield* published;
 
-    expect(names(tables)).toEqual(created("TABLE"));
-    expect(names(views)).toEqual(created("VIEW"));
+    expect(names(tables)).toEqual(names(tablesBefore));
+    expect(names(views)).toEqual(names(viewsBefore));
     expect(tables.find(({ name }) => name === "properties")?.sql).toMatch(
       /^CREATE TABLE properties \(\n {2}id {10}TEXT PRIMARY KEY,/,
     );
@@ -132,11 +132,14 @@ it.effect("get_schema publishes the well-known data keys for each kind of record
       project: ["goal"],
       quote: ["includes"],
       restaurant: ["cuisine", "neighborhood", "menu_url", "url", "phone"],
-      diner: ["likes", "dislikes", "preparation"],
+      person: ["dining"],
     });
 
     const missingFrom = (text: string | undefined, words: ReadonlyArray<string>) =>
       words.filter((word) => !text?.includes(word));
+    expect(
+      missingFrom(data_keys.person?.dining, ["likes", "dislikes", "preparation", "slug"]),
+    ).toEqual([]);
     expect(missingFrom(data_keys.item?.parts, ["slug", "name", "part_number"])).toEqual([]);
     expect(missingFrom(data_keys.item?.listing, ["where", "asking_cents", "url"])).toEqual([]);
     expect(

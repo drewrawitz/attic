@@ -17,7 +17,7 @@ export const RECORD_TYPES = [
   "note",
   "document",
   "restaurant",
-  "diner",
+  "person",
 ] as const;
 
 export type RecordType = (typeof RECORD_TYPES)[number];
@@ -354,8 +354,8 @@ export const SHAPES = {
     unique: ["name", "address"],
     uniqueHolds: "name and address",
   },
-  diner: {
-    table: "diners",
+  person: {
+    table: "people",
     columns: ["id", "name", "aliases", "is_user", "data", "created_at", "updated_at"],
     links: [],
     namedBy: "name",

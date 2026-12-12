@@ -19,7 +19,7 @@ const TYPES = [
   "schedule",
   "note",
   "restaurant",
-  "diner",
+  "person",
 ] as const;
 type Type = (typeof TYPES)[number];
 
@@ -390,10 +390,10 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
       FROM restaurants AS record
      WHERE record.id = ?1`,
 
-  diner: (type) => `
+  person: (type) => `
     SELECT record.id, record.name, record.aliases, record.is_user, record.data,
            ${changes(type)}, record.created_at, record.updated_at
-      FROM diners AS record
+      FROM people AS record
      WHERE record.id = ?1`,
 };
 
@@ -475,7 +475,7 @@ Every record comes back with its own fields, with \`data\` as an object and mone
 - A Schedule has the Work logged against it.
 - A Document has its text and what it is attached to. Its file is opened with get_document_link, which gives the User a link to it. A Note has what it is attached to.
 - A Restaurant has the street address of this branch.
-- A Diner has aliases and stated tastes. Only the User's Diner has \`is_user\` set to 1. For others it is null.
+- A Person has aliases and may have stated tastes in \`data.dining\`. Only the Person who represents the User has \`is_user\` set to 1. For others it is null.
 
 A list with dates comes newest first. Newest is by the date as text, so Work dated only 2023 comes after Work dated 2023-06-12, and Work with no date comes last. A list has at most ${MOST_ENTRIES} entries, and \`lists_cut\` names the ones that were cut. A Document in a list comes without its text. \`diy\` and \`active\` are 1 or 0. Pass the type and id of anything in a list back to get_record for the whole of it.`;
 

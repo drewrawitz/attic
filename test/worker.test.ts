@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { migrations } from "../packages/core/test/TestDatabase.ts";
 import { browser, newAddress, newNetwork } from "./support/browser.ts";
 import {
   deployWith,
@@ -31,20 +32,6 @@ import {
   signInAs,
   tokenFor,
 } from "./support/sign-in.ts";
-
-// The names the migrations create.
-const created = (kind: "TABLE" | "VIEW") => {
-  const dir = new URL("../migrations/", import.meta.url);
-  return readdirSync(dir)
-    .filter((name) => name.endsWith(".sql"))
-    .flatMap((name) => [
-      ...readFileSync(new URL(name, dir), "utf8").matchAll(
-        new RegExp(`^CREATE ${kind} (\\w+)`, "gm"),
-      ),
-    ])
-    .map((match) => match[1])
-    .sort();
-};
 
 // What a client is sent when sign-in is refused: an error, its own state, and no code.
 const refusedWith = (error: string) => ({
@@ -246,10 +233,19 @@ test(
       partial_dates: string;
       data_keys: { item: Record<string, string> };
     };
-    // D1 and Alchemy keep tables of their own in this database, which the Node SQLite under
-    // the tests in packages/core does not have. None of them may be passed off as Attic's.
-    expect(schema.tables.map(({ name }) => name).sort()).toEqual(created("TABLE"));
-    expect(schema.views.map(({ name }) => name).sort()).toEqual(created("VIEW"));
+    // Compare with a fresh migration, without D1's and Alchemy's own tables.
+    const db = new DatabaseSync(":memory:");
+    for (const migration of migrations) db.exec(migration);
+    const names = db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = ? AND name NOT GLOB 'sqlite_*' ORDER BY name",
+    );
+    expect(schema.tables.map(({ name }) => name).sort()).toEqual(
+      names.all("table").map((row) => row.name),
+    );
+    expect(schema.views.map(({ name }) => name).sort()).toEqual(
+      names.all("view").map((row) => row.name),
+    );
+    db.close();
     expect(schema.tables.find(({ name }) => name === "items")?.sql).toMatch(/^CREATE TABLE items/);
     // The migration seeds the starter Categories, and power-tools sits under tools.
     expect(schema.categories.find(({ id }) => id === "tools")).toEqual({

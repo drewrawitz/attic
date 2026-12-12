@@ -25,7 +25,7 @@ Attic is a personal, self-hosted record of the things its User wants to remember
 ### Dining (issue 80)
 
 - "Which branch is this?" Looking one up never saves a Restaurant or records a Visit.
-- "How does this Diner like their food prepared?" A guess from a Review is not a stated preference.
+- "How does this Person like their food prepared?" A guess from a Review is not a stated preference.
 - "When was our last recorded visit here? What did I last order, and did I like it?"
 - "What did we each think of the appetizer we shared? Show me the photo."
 - "What did I want to try next?" Distinguish ordering a Dish from tasting someone else's.
@@ -51,11 +51,11 @@ Pin exact versions. Each `package.json` is the source of truth for what is insta
 
 ## Tool rules
 
-Apply each rule to the tools that use the concept it describes. The Current property default is for household records only. Dining works independently of any Property.
+Apply each rule to the tools that use the concept it describes. Neither People nor dining records need a Property or use the Current property default.
 
+- **People:** `save_person` keeps one identity across domains. Check names and aliases together. If several match, ask which Person and use the id. A pronoun alone never creates a Person. Only the Person marked `is_user` speaks as “I”. The mark gives no access. Store stated tastes by slug under `data.dining.likes`, `data.dining.dislikes` and `data.dining.preparation`.
 - **Restaurants:** `save_restaurant` requires an id and only corrects an existing branch. Creation belongs with the first recorded meal (issue 85). Match the name and street address together, ignoring case. Moving to an address another Restaurant uses under a different name needs `confirm_distinct`. A Restaurant is separate from a Vendor, even under the same name.
-- **Diners:** check names and aliases together. If several match, ask which Diner and use the id. A pronoun alone never creates a Diner. Only the Diner marked `is_user` speaks as “I”. The mark gives no access. Store stated tastes by slug so a change to one leaves the others alone.
-- **Dining Changes:** `delete_record` takes an unused Restaurant or Diner. `undo` checks the Restaurant's name and address together, and a Diner's name and its `uniqueFlag` separately. That flag is 1 for the User and null for everyone else, so the unique index lets any number of other Diners through.
+- **Changes to People and Restaurants:** `delete_record` takes an unused Restaurant or Person. `undo` checks the Restaurant's name and address together, and a Person's name and `uniqueFlag` separately. That flag is 1 for the User and null for everyone else.
 - **Property:** accepts an id or a name. When omitted, use the one Current property. With none or several, return an error that lists them. Tools decide "current" in code, with today in the configured timezone. The `current_properties` and `inventory` views use the UTC date and are only for `query`. There are three exceptions. `search` with no Property looks through every Property, because a Vendor has none and "who did we use last time" may be at a former Property. Work that names Items can be saved with no Property, as the Work rule below says. And so can a Document attached to a record, as the Documents rule says. A tool that allows one of those goes through `orAtNoProperty` there. A tool gets the Property it works at from `propertyFor` in `packages/core/src/property.ts`, and looks up one a caller named with `propertyNamed` there. Its `property` field is `nameText`, which drops the spaces around what is given.
 - **Spaces and Vendors:** referenced by name, matched ignoring case, created on first use. `spaceOrNew` in `packages/core/src/space.ts` and `vendorOrNew` in `vendor.ts` find one or hand back the step that creates it, which goes in the caller's batch. A Space is one at a Property, so a tool settles the Property first.
 - **Categories:** must already exist. An unknown one is an error that lists the closest matches, or the top-level Categories when none is close, through `categoryAmong` in `packages/core/src/category.ts`. `save_category` is the only tool that makes one.

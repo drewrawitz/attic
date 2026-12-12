@@ -3,20 +3,20 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
 import { getRecord } from "../../src/tools/get-record.ts";
-import { saveDiner } from "../../src/tools/save-diner.ts";
+import { savePerson } from "../../src/tools/save-person.ts";
 import { search } from "../../src/tools/search.ts";
 import { undo } from "../../src/tools/undo.ts";
 import { answer, callAsClient } from "../call.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
-const saving = (input: unknown) => callAsClient(saveDiner, input).pipe(Effect.map(answer));
+const saving = (input: unknown) => callAsClient(savePerson, input).pipe(Effect.map(answer));
 const getting = (id: string) =>
-  callAsClient(getRecord, { type: "diner", id }).pipe(Effect.map(answer));
+  callAsClient(getRecord, { type: "person", id }).pipe(Effect.map(answer));
 const undoing = (change_id: unknown) => callAsClient(undo, { change_id }).pipe(Effect.map(answer));
 const find = (words: string) =>
-  callAsClient(search, { words, types: ["diner"] }).pipe(Effect.map(answer));
-const one = { type: "diner", id: "id-0001", name: "Seat One" };
-const two = { type: "diner", id: "id-0003", name: "Seat Six" };
+  callAsClient(search, { words, types: ["person"] }).pipe(Effect.map(answer));
+const one = { type: "person", id: "id-0001", name: "Seat One" };
+const two = { type: "person", id: "id-0003", name: "Seat Six" };
 
 it.effect("first use needs only a name, and first person resolves to the User alone", () =>
   Effect.gen(function* () {
@@ -31,7 +31,9 @@ it.effect("first use needs only a name, and first person resolves to the User al
     expect(marked).toMatchObject({ created: [], updated: [one] });
     expect(yield* find(" I ")).toEqual({ results: [{ ...one, is_user: 1, property: null }] });
     expect(yield* find("Seat Six")).toMatchObject({ results: [two] });
-    expect((yield* saving({ name: "me", data: { likes: { mint: true } } })).updated).toEqual([one]);
+    expect(
+      (yield* saving({ name: "me", data: { dining: { likes: { mint: true } } } })).updated,
+    ).toEqual([one]);
     expect((yield* saving({ id: two.id, name: " seat ONE " })).refused).toContain("already");
     expect((yield* saving({ id: two.id, name: "Seat Seven" })).updated).toEqual([
       { ...two, name: "Seat Seven" },
@@ -41,11 +43,12 @@ it.effect("first use needs only a name, and first person resolves to the User al
 
 it.effect("one stated preference can change or go without replacing the rest", () =>
   Effect.gen(function* () {
-    const data = {
+    const dining = {
       likes: { herbs: "fresh", citrus: "lemon" },
       dislikes: { peas: true },
       preparation: { sauce: "on the side" },
     };
+    const data = { dining, color: "blue" };
     const saved = yield* saving({ name: one.name, aliases: ["  Teammate "], data });
     expect(saved.record).toMatchObject({
       ...one,
@@ -55,13 +58,12 @@ it.effect("one stated preference can change or go without replacing the rest", (
     const changed = yield* saving({
       name: "teamMATE",
       aliases: null,
-      data: { likes: { citrus: null }, preparation: { sauce: "extra" } },
+      data: { dining: { likes: { citrus: null }, preparation: { sauce: "extra" } } },
     });
     expect(changed.updated).toEqual([one]);
     expect((changed.record as { data: unknown }).data).toEqual({
       ...data,
-      likes: { herbs: "fresh" },
-      preparation: { sauce: "extra" },
+      dining: { ...dining, likes: { herbs: "fresh" }, preparation: { sauce: "extra" } },
     });
     expect((yield* undoing(changed.change_id)).restored).toEqual([one]);
     expect(yield* getting(one.id)).toMatchObject({ data, aliases: ["Teammate"] });
@@ -81,34 +83,33 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       const before = yield* saving({ name: one.name, aliases: ["Regular"] });
       const other = yield* saving({ name: two.name, aliases: [" REGULAR ", "seat one"] });
+      const data = { dining: { likes: { soup: true } } };
       for (const name of [" regular ", "Seat One"]) {
         expect(yield* find(name)).toMatchObject({ results: [one, two] });
-        const rejected = yield* saving({ name, data: { likes: { soup: true } } });
+        const rejected = yield* saving({ name, data });
         expect(rejected.refused).toMatch(/Seat One.*id-0001.*Seat Six.*id-0003/);
       }
       expect(yield* getting(one.id)).toEqual(before.record);
       expect(yield* getting(two.id)).toEqual(other.record);
-      expect(yield* sql`SELECT count(*) AS n FROM diners`).toEqual([{ n: 2 }]);
-      expect((yield* saving({ id: one.id, data: { likes: { soup: true } } })).updated).toEqual([
-        one,
-      ]);
+      expect(yield* sql`SELECT count(*) AS n FROM people`).toEqual([{ n: 2 }]);
+      expect((yield* saving({ id: one.id, data })).updated).toEqual([one]);
     }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("pronouns, a missing id and unknown fields cannot create a Diner", () =>
+it.effect("pronouns, a missing id and unknown fields cannot create a Person", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     expect((yield* saving({ name: " THEY " })).refused).toContain("pronoun");
     expect((yield* saving({ name: one.name, aliases: ["them"] })).refused).toContain("pronoun");
     const aliases = Array.from({ length: 51 }, (_, i) => `Seat ${i}`);
     expect((yield* saving({ name: one.name, aliases })).refused).toContain("aliases");
-    expect((yield* saving({ id: "absent", name: one.name })).refused).toContain("no Diner");
+    expect((yield* saving({ id: "absent", name: one.name })).refused).toContain("no Person");
     expect((yield* saving({ name: one.name, property: "test" })).refused).toContain("property");
     expect(yield* sql`SELECT id FROM changes`).toEqual([]);
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("neither a save nor undo can mark a second Diner as the User", () =>
+it.effect("neither a save nor undo can mark a second Person as the User", () =>
   Effect.gen(function* () {
     yield* saving({ name: one.name, is_user: true });
     expect((yield* saving({ name: two.name, is_user: true })).refused).toContain(one.id);
@@ -123,7 +124,7 @@ it.effect("neither a save nor undo can mark a second Diner as the User", () =>
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("undo also checks a deleted Diner's name independently of the User mark", () =>
+it.effect("undo also checks a deleted Person's name independently of the User mark", () =>
   Effect.gen(function* () {
     yield* saving({ name: one.name, is_user: true });
     const deleted = answer(yield* callAsClient(deleteRecord, { type: one.type, id: one.id }));

@@ -27,7 +27,7 @@ const HOUSEHOLD_TYPES = [
   "schedule",
   "note",
 ];
-const TYPES = [...HOUSEHOLD_TYPES, "restaurant", "diner"];
+const TYPES = [...HOUSEHOLD_TYPES, "restaurant", "person"];
 
 test(
   "a signed-in client is told what get_record takes, and that it only reads",

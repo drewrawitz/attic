@@ -6,7 +6,9 @@ Attic is a personal, self-hosted record of the things you want to remember about
 
 It starts at home. Save repairs and receipts, appliance models and part numbers, paint colors, and a catalog of your belongings. Later, ask your AI client, “Who fixed the sink last time?” or “Which filter fits the fridge?”
 
-Attic grows [one domain at a time](docs/adr/0017-one-domain-at-a-time.md). [Dining](https://github.com/drewrawitz/attic/issues/80) starts with Restaurants and Diners. You can look up or correct an existing branch and remember how someone likes their food without giving them access. Adding a Restaurant with its first recorded meal is [planned](https://github.com/drewrawitz/attic/issues/85).
+Attic grows [one domain at a time](docs/adr/0017-one-domain-at-a-time.md). People have one record across domains. You can save a household member by name and remember how they like their food without giving them access to Attic.
+
+[Dining](https://github.com/drewrawitz/attic/issues/80) also lets you look up or correct an existing Restaurant branch. Adding a Restaurant with its first recorded meal is [planned](https://github.com/drewrawitz/attic/issues/85).
 
 Attic has no app. Your own AI clients connect to a remote MCP server on Cloudflare (Workers, D1, R2, KV). One deployment serves one User.
 

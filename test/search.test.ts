@@ -49,7 +49,7 @@ test(
                   "note",
                   "document",
                   "restaurant",
-                  "diner",
+                  "person",
                 ],
               },
             }),

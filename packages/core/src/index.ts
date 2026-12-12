@@ -10,8 +10,8 @@ import { logWork } from "./tools/log-work.ts";
 import { query } from "./tools/query.ts";
 import { requestUploadLink } from "./tools/request-upload-link.ts";
 import { saveCategory } from "./tools/save-category.ts";
-import { saveDiner } from "./tools/save-diner.ts";
 import { saveItem } from "./tools/save-item.ts";
+import { savePerson } from "./tools/save-person.ts";
 import { saveProject } from "./tools/save-project.ts";
 import { saveProperty } from "./tools/save-property.ts";
 import { saveQuote } from "./tools/save-quote.ts";
@@ -61,7 +61,7 @@ export const tools: ReadonlyArray<Tool> = [
   saveProject,
   saveQuote,
   saveRestaurant,
-  saveDiner,
+  savePerson,
   addNote,
   requestUploadLink,
   getDocumentLink,

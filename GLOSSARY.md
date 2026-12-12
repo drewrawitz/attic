@@ -10,6 +10,10 @@ Attic is a personal, self-hosted record of the things its User wants to remember
 The one person an Attic deployment belongs to.
 _Avoid_: Owner (it reads as owning the Property, and a renter is still the User), household, account
 
+**Person** (plural **People**):
+Someone the User keeps a record of, such as a household member. The same Person can appear across domains. At most one Person represents the User. Recording a Person grants no access to Attic.
+_Avoid_: Account, profile
+
 ### Places
 
 **Property**:
@@ -86,10 +90,6 @@ _Avoid_: Reminder, task, to-do, recurrence
 One establishment at a particular location. Two branches with the same name are two Restaurants. Only a Visit puts a meal on record.
 _Avoid_: Property, Vendor
 
-**Diner**:
-A person whose meals, opinions, or stated preferences the User records. The User can be a Diner. Recording another Diner gives that person no access to Attic.
-_Avoid_: Account, guest
-
 ### Dining (planned)
 
 **Visit**:
@@ -97,7 +97,7 @@ One recorded meal from a Restaurant, including takeout. A plan to eat there does
 _Avoid_: Reservation, session
 
 **Dish**:
-Something a Restaurant serves, including a drink. A Diner can want to try a Dish before anyone has ordered it.
+Something a Restaurant serves, including a drink. A Person can want to try a Dish before anyone has ordered it.
 _Avoid_: Item, Order
 
 **Order**:
@@ -105,7 +105,7 @@ One Dish ordered on one Visit, as the menu described and priced it then. A share
 _Avoid_: Dish, entire meal
 
 **Review**:
-One Diner's opinion of an Order or a Visit. It can include a rating, their own words, or whether they would order it again or return. Two Diners can give different Reviews of the same Order.
+One Person's opinion of an Order or a Visit. It can include a rating, their own words, or whether they would order it again or return. Two People can give different Reviews of the same Order.
 _Avoid_: A shared score, an inferred preference
 
 ### Paperwork
