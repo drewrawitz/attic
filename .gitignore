@@ -37,3 +37,6 @@ dist-ssr
 
 # Alchemy local state
 .alchemy/
+
+# Amp portal registrations
+.amp/portals/*

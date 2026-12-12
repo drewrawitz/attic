@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The workspace installs its own pinned copy of vp.
+echo "Installing Attic dependencies"
+time pnpm install --frozen-lockfile
+
+mkdir -p "$HOME/.local/bin"
+ln -sfn "$PWD/node_modules/.bin/vp" "$HOME/.local/bin/vp"
