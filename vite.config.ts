@@ -17,7 +17,7 @@ export default defineConfig({
       // A cached command gets no terminal, and `alchemy deploy` needs one to ask before it
       // changes anything. A deploy must also never be replayed from the cache.
       dev: { command: "alchemy dev", cache: false },
-      deploy: { command: "node deploy.ts", cache: false },
+      deploy: { command: "node run.ts deploy", cache: false },
       // The made-up household in household/, into a stage's database and out of it again:
       // `vp run household:load --stage <stage>`. Each is a deploy of a stack that holds one
       // Action. `--force` runs the Action every time. Without it, Alchemy skips one whose
@@ -29,7 +29,7 @@ export default defineConfig({
       },
       // A backup of the database and the files, into ATTIC_BACKUP_DIR (ADR 0018). It reads
       // the stage that `deploy` deploys, and must never be replayed from the cache.
-      backup: { command: "node backup/run.ts", cache: false },
+      backup: { command: "node run.ts backup", cache: false },
       // A new key pair to encrypt backups with. It prints the private key, so it is never cached.
       "backup:keygen": { command: "node backup/keygen.ts", cache: false },
     },
