@@ -7,6 +7,7 @@ import { jsonObject } from "./sql.ts";
  */
 export const RECORD_TYPES = [
   "property",
+  "family_member",
   "space",
   "vendor",
   "category",
@@ -17,7 +18,6 @@ export const RECORD_TYPES = [
   "note",
   "document",
   "restaurant",
-  "family_member",
   "dish",
   "dish_interest",
 ] as const;
@@ -159,10 +159,27 @@ export const SHAPES = {
     pointerColumns: {},
     unique: ["name"],
   },
+  family_member: {
+    table: "family_members",
+    columns: ["id", "name", "aliases", "is_user", "data", "created_at", "updated_at"],
+    links: [],
+    namedBy: "name",
+    pointerColumns: {},
+    unique: ["name"],
+    uniqueFlag: "is_user",
+  },
   space: {
     table: "spaces",
     columns: ["id", "property_id", "name", "data"],
-    links: [],
+    links: [
+      {
+        name: "family_members",
+        table: "space_family_members",
+        from: "space_id",
+        to: "family_member_id",
+        of: ["family_member"],
+      },
+    ],
     namedBy: "name",
     pointerColumns: { property_id: "property" },
     unique: ["property_id", "name"],
@@ -201,7 +218,6 @@ export const SHAPES = {
       "created_at",
       "updated_at",
     ],
-    // The Categories it is in beside its primary one.
     links: [
       {
         name: "extra_categories",
@@ -210,6 +226,13 @@ export const SHAPES = {
         to: "category_id",
         of: ["category"],
         besides: "category_id",
+      },
+      {
+        name: "owners",
+        table: "item_owners",
+        from: "item_id",
+        to: "family_member_id",
+        of: ["family_member"],
       },
     ],
     namedBy: "name",
@@ -355,15 +378,6 @@ export const SHAPES = {
     pointerColumns: {},
     unique: ["name", "address"],
     uniqueHolds: "name and address",
-  },
-  family_member: {
-    table: "family_members",
-    columns: ["id", "name", "aliases", "is_user", "data", "created_at", "updated_at"],
-    links: [],
-    namedBy: "name",
-    pointerColumns: {},
-    unique: ["name"],
-    uniqueFlag: "is_user",
   },
   dish: {
     table: "dishes",

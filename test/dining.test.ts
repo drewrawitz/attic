@@ -17,6 +17,7 @@ const asClient = asClientWith(
     `DELETE FROM dish_interests WHERE family_member_id IN (SELECT id FROM family_members WHERE name ${OURS})`,
     `DELETE FROM dishes WHERE name ${OURS}`,
     `DELETE FROM restaurants WHERE name ${OURS}`,
+    `DELETE FROM items WHERE name ${OURS}`,
     `DELETE FROM family_members WHERE name ${OURS}`,
     `DELETE FROM vendors WHERE name ${OURS}`,
   ),
@@ -272,6 +273,19 @@ test(
       expect(yield* call("search", { words: "fridge", types: ["item"] })).toMatchObject({
         results: [{ id: "seed-item-fridge" }],
       });
+
+      const owned = yield* call("save_item", { name: "Testplate Mixer", owners: [member.id] });
+      const mixer = { type: "item", id: made(owned) };
+      expect(yield* call("search", { family_member: member.id })).toMatchObject({
+        results: [mixer],
+      });
+      const blocked = yield* call("delete_record", member);
+      expect(blocked.refused).toContain(mixer.id);
+      expect(blocked.refused).toContain(request.id);
+      expect(yield* call("undo", { change_id: owned.change_id })).toMatchObject({
+        taken_out: [mixer],
+      });
+      expect(yield* call("get_record", member)).toMatchObject({ data, interests: [first] });
     }),
   ),
 );

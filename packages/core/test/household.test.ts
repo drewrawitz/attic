@@ -34,7 +34,9 @@ it.effect("loading the made-up household and then removing it leaves every table
       "dish_interests",
       "dishes",
       "family_members",
+      "item_owners",
       "restaurants",
+      "space_family_members",
       "upload_requests",
     ]);
   }).pipe(Effect.provide(TestDatabase)),

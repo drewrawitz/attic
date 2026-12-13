@@ -48,6 +48,7 @@ it.effect("an Item saved with a Space and a Vendor that are new creates all thre
       scope: "belonging",
       category_id: "appliances",
       name: "Chest freezer",
+      owners: [],
       acquired_on: "2026-08-15",
       vendor_id: "id-0002",
       status: "active",
@@ -1088,7 +1089,7 @@ it.effect("a field save_item does not have is turned away by name, in a list as 
     const before = yield* counting;
 
     const fields =
-      "There is no field with this name. The fields are: id, name, property, space, scope, category, extra_categories, acquired_on, price, bought_from, status, status_on, proceeds, data, note, clear";
+      "There is no field with this name. The fields are: id, name, property, space, scope, category, extra_categories, owners, acquired_on, price, bought_from, status, status_on, proceeds, data, note, clear";
     const goesInData = "A fact with no field of its own goes inside data.";
     for (const field of ["model", "appraisal", "value", "quantity"]) {
       expect(yield* saving({ name: "Dining chairs", [field]: 6 }), field).toEqual({

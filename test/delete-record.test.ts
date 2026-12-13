@@ -116,6 +116,7 @@ test(
               ...text,
               enum: [
                 "property",
+                "family_member",
                 "space",
                 "vendor",
                 "category",
@@ -126,7 +127,6 @@ test(
                 "note",
                 "document",
                 "restaurant",
-                "family_member",
                 "dish",
                 "dish_interest",
               ],

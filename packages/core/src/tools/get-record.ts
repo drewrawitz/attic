@@ -103,6 +103,13 @@ const items = (where: string) =>
       ORDER BY item.name COLLATE NOCASE, item.id`,
   );
 
+const familyMembers = (name: string, ids: string) =>
+  list(
+    name,
+    ["id", "name"],
+    `SELECT id, name FROM family_members WHERE id IN (${ids}) ORDER BY name, id`,
+  );
+
 // Spaces as a list shows them, by name.
 const spaces = (where: string) =>
   list(
@@ -274,6 +281,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
   space: (type) => `
     SELECT record.id, record.name, record.property_id, property.name AS property,
            record.data, property.data AS from_property,
+           ${familyMembers("family_members", "SELECT family_member_id FROM space_family_members WHERE space_id = record.id")},
            ${items(`item.space_id = record.id AND ${notGone("item.status")}`)},
            ${work("work.id IN (SELECT work_id FROM work_spaces WHERE space_id = record.id)")},
            ${projects("project.id IN (SELECT project_id FROM project_spaces WHERE space_id = record.id)")},
@@ -291,6 +299,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
     SELECT record.id, record.name, record.scope, record.status, record.status_on,
            record.property_id, property.name AS property,
            record.space_id, space.name AS space,
+           ${familyMembers("owners", "SELECT family_member_id FROM item_owners WHERE item_id = record.id")},
            record.category_id, category.name AS category,
            ${list(
              "extra_categories",
@@ -523,7 +532,7 @@ const FROM_PROPERTY_KEYS_AS_TEXT = new Intl.ListFormat("en", { type: "conjunctio
 const DESCRIPTION = `Returns one record with what hangs off it. Give the record's type and its id, as search or another record gives them. A Property can be given by its name instead. A Quote is not a type of its own: it comes back with its Project.
 
 Every record comes back with its own fields, with \`data\` as an object and money in dollars. Where it points at another record, that record's name or title is beside its id. It also has its ${RECENT_CHANGES} most recent Changes, each with the record as it was before and after. What else hangs off it depends on its type:
-- An Item has its extra Categories, its Schedules, the Work done on it, its Documents, and its Notes. Its Parts are in \`data.parts\`, with their part numbers. Each Schedule has \`last_work\`, the newest Work logged against it, and the Vendor on that Work is where the Part was bought last.
+- An Item has its recorded \`owners\`, its extra Categories, its Schedules, the Work done on it, its Documents, and its Notes. Its Parts are in \`data.parts\`, with their part numbers. Each Schedule has \`last_work\`, the newest Work logged against it, and the Vendor on that Work is where the Part was bought last.
 - A Space has the Items in it now, the Work and the Projects that named it, its Documents, and its Notes. \`from_property\` holds the facts that are the same in every Space: what its Property's \`data\` has under ${FROM_PROPERTY_KEYS_AS_TEXT}, where the Space has no entry of its own. Paint goes by surface, so a Space with wall paint of its own still shows the Property's trim. No other key of the Property's \`data\` is in it. The Property's size and its lease, \`sqft\` and \`lease_until\`, are read from the Property.
 - A Project has its Spaces, its Quotes with their Vendors and amounts, its Work, its Documents, and its Notes. \`total_cost\` is the sum of the Costs of its Work, and null while none has a Cost. Its Changes are its own and those of its Quotes: a Change that touched a Quote has the Quote's id as \`quote_id\`, and the Quote before and after.
 - A Vendor has the Work it did, the Quotes it gave, the Items bought from it, its Documents, and its Notes.
@@ -533,7 +542,7 @@ Every record comes back with its own fields, with \`data\` as an object and mone
 - A Document has its text and what it is attached to. Its file is opened with get_document_link, which gives the User a link to it. A Note has what it is attached to.
 - A Restaurant has this branch's address and Dishes. Each Dish has the known menu wording and price.
 - A Restaurant, Dish or Family member lists requests to try a Dish under \`interests\`. A dish_interest has the original date and reason, with \`active\` set to 1 or null if withdrawn.
-- A Family member has aliases and may have stated tastes in \`data.dining\`. Only the Family member who represents the User has \`is_user\` set to 1. For others it is null.
+- A Family member has aliases and may have stated tastes in \`data.dining\`. Only the Family member who represents the User has \`is_user\` set to 1. For others it is null. Pass their id as \`family_member\` to search for Items they own and Spaces they use. A Space lists them under \`family_members\` independently of Item ownership.
 
 A list with dates comes newest first. Newest is by the date as text, so Work dated only 2023 comes after Work dated 2023-06-12, and Work with no date comes last. A list has at most ${MOST_ENTRIES} entries, and \`lists_cut\` names the ones that were cut. A Document in a list comes without its text. Work's \`diy\` and a Schedule's \`active\` are 1 or 0. Pass the type and id of anything in a list back to get_record for the whole of it.`;
 

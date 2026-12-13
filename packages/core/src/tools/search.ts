@@ -130,7 +130,7 @@ const EXCERPT = 300;
 const LEAD = 100;
 
 // One statement finds the records and says why. It is given the words, the types to keep,
-// whether to keep Gone Items, and the Property to keep to, if any.
+// whether to keep Gone Items, an optional Property, a first-person word and a Family member id.
 //
 //   word      the words, each with the LIKE pattern that finds it, in text and in `data`
 //   record    every record that is searched, with what a result says about it. Only an Item
@@ -138,7 +138,7 @@ const LEAD = 100;
 //   attached  what each Note and each Document is attached to
 //   piece     every piece of text of every record
 //   hit       a piece, once for each word it holds, with the word's place among the words its
-//             record holds. What a Note or a Document is attached to is kept with no word too.
+//             record holds. Keep attachments too, and names for a Family member id alone.
 //   shown     each piece of `hit`, once, with where its excerpt starts and how many of the
 //             words its record holds
 //   page      the pieces of the records that hold every word and pass the filters, with each
@@ -178,10 +178,11 @@ WITH
       LEFT JOIN word
         ON piece.text LIKE iif(piece.field = 'data', word.data_pattern, word.pattern) ESCAPE '\\'
      WHERE word.lowered IS NOT NULL OR piece.field = 'attached_to'
+        OR (?1 = '[]' AND piece.field = 'name')
   ),
   shown AS (
     SELECT type, id, field, ref, text,
-           max(1, min(instr(lower(text), word)) - ${LEAD}) AS start,
+           max(1, coalesce(min(instr(lower(text), word)), 1) - ${LEAD}) AS start,
            max(max(nth_word)) OVER (PARTITION BY type, id) AS words
       FROM hit GROUP BY type, id, field, ref
   ),
@@ -198,6 +199,9 @@ WITH
      WHERE shown.words = (SELECT count(DISTINCT lower(value ->> 'word')) FROM json_each(?1))
        AND (?3 OR record.status IS NULL OR ${notGone("record.status")})
        AND (?4 IS NULL OR record.property_id = ?4)
+       AND (?6 IS NULL
+            OR (record.type = 'item' AND record.id IN (SELECT item_id FROM item_owners WHERE family_member_id = ?6))
+            OR (record.type = 'space' AND record.id IN (SELECT space_id FROM space_family_members WHERE family_member_id = ?6)))
   )
 SELECT page.position, page.type, page.id, page.name_field, page.property, page.status, page.date,
        restaurant.address, restaurant.name AS restaurant, dish.restaurant_id, member.is_user,
@@ -258,7 +262,7 @@ const LONGEST_PATTERN = 50;
 const encoder = new TextEncoder();
 
 const NO_WORDS =
-  "search needs at least one word. Give the words that must all be in a record, such as `fridge filter`.";
+  "search needs at least one word, such as `fridge`, or a Family member's id in `family_member`.";
 
 const tooLong = (word: string) =>
   `The word "${word}" is too long to search for. A word can be up to ${LONGEST_PATTERN - 2} bytes, and fewer when it has a %, a _, a quote, or a backslash in it. Search for a shorter part of it.`;
@@ -332,11 +336,21 @@ export const search = defineTool({
   name: "search",
   description: `Finds records by words: Items, Work, Projects, Vendors, Spaces, Notes, Documents, Restaurants, Family members, Dishes and Dish interests. Every word must be somewhere in the record, and the words can be in different places of it: its name or title, its description, its \`data\`, the text of its Documents, or the name of its Category, Space, or Vendor. So \`samsung kitchen\` finds the Samsung fridge in the Kitchen. An Item is found by every Category it sits under, parents included. A Vendor's role counts with its name, so \`plumber\` finds the Work a plumber did. A Note or a Document is also found by the name of what it is attached to. \`data\` is searched as text, keys included, so \`paint\` finds every Space with paint on record. A word matches anywhere in a text, so \`plumb\` finds both plumber and plumbing, and case is ignored for the letters a to z. Give a few words, not a sentence. With no property, every Property is searched, former ones included. Each result has the record's type, id, name or title, and Property. A Note has its body, an Item its status, and Work its date. Work comes newest first by that date as text, so Work dated only 2023 comes after Work dated 2023-06-12. A Note or a Document says what it is attached to. \`matched\` shows where else the words were found. A long text is cut to the part around the first word found in it. Pass a result's type and id to get_record for the whole record. At most ${MOST_RESULTS} records come back, with a note when there were more.
 
-Look up a Restaurant by name or street address without saving anything. Each branch shows its address. Find a Dish by menu wording or branch and a dish_interest by Dish name, branch, Family member name or reason. A withdrawn request has active: null. Find Family members by name or alias. To find the User, give types ["family_member"] and words "I". Check ambiguous matches with the User. A Property filter excludes Family members and all dining records.`,
+Look up a Restaurant by name or street address without saving anything. Each branch shows its address. Find a Dish by menu wording or branch and a dish_interest by Dish name, branch, Family member name or reason. A withdrawn request has active: null. Find Family members by name or alias. To find the User, give types ["family_member"] and words "I". Check ambiguous matches with the User. A Property filter excludes Family members and all dining records.
+
+Pass a Family member's id as \`family_member\` to find Items they own and Spaces they use, with or without words. Use types ["item"] or ["space"] for just one list. Using a Space does not imply owning its Items.`,
   input: Schema.Struct({
-    words: Schema.String.annotate({
-      description: "The words to look for, with spaces between them. Every one must be found.",
-    }),
+    words: optional(
+      Schema.String.annotate({
+        description:
+          "Space-separated words. Every one must be found. Required unless family_member is given.",
+      }),
+    ),
+    family_member: optional(
+      Schema.String.annotate({
+        description: "Only Items this Family member owns and Spaces they use, by Family member id.",
+      }),
+    ),
     types: optional(
       Schema.Array(Schema.Literals(TYPES)).annotate({
         description: "Only these types of record. Leave it out to search every type.",
@@ -358,12 +372,15 @@ Look up a Restaurant by name or street address without saving anything. Each bra
   annotations: { readOnlyHint: true },
   run: (input) =>
     Effect.gen(function* () {
-      const words = (input.words.match(/\S+/g) ?? []).map((word) => ({
+      const text = input.words?.trim() ?? "";
+      const words = (text.match(/\S+/g) ?? []).map((word) => ({
         word,
         pattern: pattern(word),
         data_pattern: pattern(asJsonWritesIt(word)),
       }));
-      if (words.length === 0) return yield* new ToolError({ message: NO_WORDS });
+      if (words.length === 0 && input.family_member === undefined) {
+        return yield* new ToolError({ message: NO_WORDS });
+      }
       // The pattern for `data` is the longer of the two whenever they differ.
       const overlong = words.find(
         (each) => encoder.encode(each.data_pattern).length > LONGEST_PATTERN,
@@ -382,7 +399,8 @@ Look up a Restaurant by name or street address without saving anything. Each bra
         JSON.stringify(types),
         input.include_gone === true ? 1 : 0,
         property?.id ?? null,
-        firstPerson(input.words.trim()) ? input.words.trim() : null,
+        firstPerson(text) ? text : null,
+        input.family_member ?? null,
       ]);
 
       // The rows of one record come one after another.

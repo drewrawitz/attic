@@ -27,7 +27,12 @@ it.effect("save_space creates a Space at the Current property when no Property i
 
     const saved = yield* saving({ name: "Pantry", data: { sqft: 30 } });
 
-    const whole = { id: "id-0001", property_id: "seed-property-maple", name: "Pantry" };
+    const whole = {
+      id: "id-0001",
+      property_id: "seed-property-maple",
+      name: "Pantry",
+      family_members: [],
+    };
     const pantry = {
       type: "space",
       ...whole,
@@ -432,7 +437,7 @@ it.effect("a field save_space does not have is turned away by name, and nothing 
     const before = yield* counting;
 
     const fields =
-      "There is no field with this name. The fields are: id, name, property, data. A fact with no field of its own goes inside data.";
+      "There is no field with this name. The fields are: id, name, property, family_members, data. A fact with no field of its own goes inside data.";
     for (const [field, value] of [
       ["sqft", 240],
       ["note", "Repainted in the spring."],

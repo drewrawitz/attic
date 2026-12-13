@@ -83,6 +83,7 @@ test(
       category_id: "appliances",
       category: "Appliances",
       extra_categories: [],
+      owners: [],
       acquired_on: "2022-06-03",
       price: 2199,
       vendor_id: "seed-vendor-appliance-barn",

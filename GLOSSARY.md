@@ -25,13 +25,13 @@ A Property that is still the User's today: it has no end date, or its end date i
 _Avoid_: Active property, primary home
 
 **Space**:
-A room or area of a Property, such as the kitchen, the garage, or the exterior. Its size and what is on its surfaces (paint, flooring, counters) are facts about the Space, not Items.
+A room or area of a Property, such as the kitchen, the garage, or the exterior. Its size and what is on its surfaces (paint, flooring, counters) are facts about the Space, not Items. A Family member may use several Spaces. Using a Space says nothing about who owns the Items in it.
 _Avoid_: Room, location, zone, area
 
 ### Things
 
 **Item**:
-One thing in or on a Property, sized as one line on an insurance claim. A matching set (six dining chairs, a socket set) is one Item.
+One thing in or on a Property, sized as one line on an insurance claim. A matching set (six dining chairs, a socket set) is one Item. Several Family members can own one Item together. It has one Price, even when shared. Ownership can be left unrecorded.
 _Avoid_: Asset, possession, product, thing
 
 **Fixture**:
@@ -39,7 +39,7 @@ An Item that stays with the Property when the User leaves it, such as a water he
 _Avoid_: Property item, house item
 
 **Belonging**:
-An Item that is the User's own and moves with them, such as a couch, a bike, or a car.
+An Item that moves with the User, such as a couch, a bike, or a car.
 _Avoid_: Personal item, personal property, stuff
 
 **Gone Item**:
