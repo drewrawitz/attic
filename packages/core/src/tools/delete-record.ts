@@ -28,9 +28,9 @@ import { compact, jsonRows, rowsIn } from "../sql.ts";
 import { defineTool, noRecord, optional, ToolError, type ToolAnnotations } from "../tool.ts";
 import { stepsAbout, Write, type Step } from "../write.ts";
 
-const DESCRIPTION = `Deletes one record, by its type and its id: an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, a Family member, or a Dish. Deleting is an ordinary part of keeping the record right. Every delete is a Change, and undo puts back what a Change took out, so a delete made by mistake is undone with the \`change_id\` this returns.
+const DESCRIPTION = `Deletes one record, by its type and its id: an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, a Family member, a Dish, a Visit, or an Order. Deleting is an ordinary part of keeping the record right. Every delete is a Change, and undo puts back what a Change took out, so a delete made by mistake is undone with the \`change_id\` this returns.
 
-A Restaurant cannot be deleted while it has Dishes.
+Deleting a Visit takes its Orders with it. An Order can also be deleted on its own. Restaurants, Dishes and Family members stay and cannot be deleted while in use.
 
 Delete a record that should not be there: one made by mistake, a duplicate, or an Item that was returned or thrown away. An Item that was sold, given away, lost, stolen, or destroyed is not deleted. It is kept for its money trail, so give it that \`status\` with save_item instead. An Item that was replaced, such as the old dishwasher, is deleted, and the Work done on it stays as the history of the Property.
 
@@ -71,7 +71,7 @@ const takesReplacement = (type: RecordType): type is Replaceable =>
   REPLACEABLE.some((replaceable) => replaceable === type);
 
 const refuseIfUsed = (type: Deletable) =>
-  takesReplacement(type) || type === "restaurant" || type === "family_member";
+  takesReplacement(type) || type === "restaurant" || type === "family_member" || type === "dish";
 
 const NO_REPLACEMENT =
   "`replacement` is only for a Vendor, a Space, a Category, or a Project: it is the record that what uses the deleted one is pointed at instead. Leave it out for a record of any other type.";
@@ -185,6 +185,11 @@ const isAtProperty = ({ pointerColumns }: RecordShape) =>
 const GOING_TOO: Readonly<
   Partial<Record<Deletable, { readonly type: RecordType; readonly select: string }>>
 > = {
+  visit: {
+    type: "order",
+    select: `SELECT 'order' AS type, serving.id, ${nameOfRow(SHAPES.order, "serving")} AS name
+               FROM orders AS serving WHERE serving.visit_id = ?1`,
+  },
   item: {
     type: "work",
     select: `SELECT 'work' AS type, work.id, ${nameOfRow(SHAPES.work, "work")} AS name
@@ -429,7 +434,10 @@ interface Deletion {
 }
 
 const deletionOf = (type: Deletable, shape: RecordShape): Deletion => {
-  const ways = goingTypes(type).flatMap(waysOfUsing);
+  // Every Order pointing at a deleted Visit goes too. Nothing needs to detach it first.
+  const ways = goingTypes(type)
+    .flatMap(waysOfUsing)
+    .filter((way) => !(way.type === "order" && way.targetType === "visit"));
   return {
     ways,
     read: readOf(

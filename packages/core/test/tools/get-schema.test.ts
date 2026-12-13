@@ -128,6 +128,7 @@ it.effect("get_schema publishes the well-known data keys for each kind of record
       restaurant: ["cuisine", "neighborhood", "menu_url", "url", "phone"],
       family_member: ["dining"],
       dish: ["course"],
+      visit: ["occasion", "service"],
     });
 
     const missingFrom = (text: string | undefined, words: ReadonlyArray<string>) =>

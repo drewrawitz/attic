@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { Tool } from "../../src/tool.ts";
 import { getSchema } from "../../src/tools/get-schema.ts";
+import { logVisit } from "../../src/tools/log-visit.ts";
 import { logWork } from "../../src/tools/log-work.ts";
 import { saveCategory } from "../../src/tools/save-category.ts";
 import { saveDish } from "../../src/tools/save-dish.ts";
@@ -29,6 +30,7 @@ const SAVES: ReadonlyArray<readonly [tool: Tool, kind: string]> = [
   [saveRestaurant, "restaurant"],
   [saveFamilyMember, "family_member"],
   [saveDish, "dish"],
+  [logVisit, "visit"],
 ];
 
 // What a client reads about a tool's `data` field.

@@ -6,6 +6,7 @@ import { gaps } from "./tools/gaps.ts";
 import { getDocumentLink } from "./tools/get-document-link.ts";
 import { getRecord } from "./tools/get-record.ts";
 import { getSchema } from "./tools/get-schema.ts";
+import { logVisit } from "./tools/log-visit.ts";
 import { logWork } from "./tools/log-work.ts";
 import { query } from "./tools/query.ts";
 import { requestUploadLink } from "./tools/request-upload-link.ts";
@@ -71,6 +72,7 @@ export const tools: ReadonlyArray<Tool> = [
   saveRestaurant,
   saveFamilyMember,
   saveDish,
+  logVisit,
   addNote,
   requestUploadLink,
   getDocumentLink,

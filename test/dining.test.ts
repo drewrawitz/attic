@@ -11,7 +11,10 @@ const asClient = asClientWith(
   onDatabase(
     `DELETE FROM changes WHERE id IN (
      SELECT change_id FROM change_records
-      WHERE json_extract(coalesce(after, before), '$.name') ${OURS})`,
+      WHERE json_extract(coalesce(after, before), '$.name') ${OURS}
+         OR json_extract(coalesce(after, before), '$.notes') ${OURS})`,
+    `DELETE FROM orders WHERE visit_id IN (SELECT id FROM visits WHERE notes ${OURS})`,
+    `DELETE FROM visits WHERE notes ${OURS}`,
     `DELETE FROM dishes WHERE name ${OURS}`,
     `DELETE FROM restaurants WHERE name ${OURS}`,
     `DELETE FROM family_members WHERE name ${OURS}`,
@@ -228,6 +231,135 @@ test(
       expect(yield* call("search", { words: "fridge", types: ["item"] })).toMatchObject({
         results: [{ id: "seed-item-fridge" }],
       });
+    }),
+  ),
+);
+
+test(
+  "a full recap on local D1 saves 50 Dishes and Orders together, with or without a household",
+  asClient((call) =>
+    Effect.gen(function* () {
+      yield* householdCommand("remove");
+      const user = made(
+        yield* call("save_family_member", { name: "Testplate Max", is_user: true }),
+      );
+      const kit = made(yield* call("save_family_member", { name: "Testplate Kit" }));
+      const notes =
+        "Testplate dinner. I want the ravioli next time for the sage. Kit wants the bisque.";
+      const orders = Array.from({ length: 50 }, (_, index) => ({
+        name: `Testplate Dish ${index}`,
+        description: `Course ${index}\n  with herbs`,
+        price: 12.3,
+        ordered_by: [kit],
+        tasted_by: ["I"],
+      }));
+      const recap = { restaurant: north, notes, attendees: ["I", kit], orders };
+      const last = (bad: Fields) =>
+        call("log_visit", {
+          ...recap,
+          orders: [...orders.slice(0, -1), { ...orders[49], ...bad }],
+        });
+      expect((yield* last({ price: 3.001 })).refused).toContain("orders.49.price");
+      expect((yield* last({ tasted_by: ["missing"] })).refused).toMatch(/orders\.49:.*missing/);
+      expect(
+        yield* call("search", {
+          words: "Testplate",
+          types: ["restaurant", "visit", "dish", "order"],
+        }),
+      ).toEqual({ results: [] });
+
+      const saved = yield* call("log_visit", recap);
+      expect(saved.created).toHaveLength(102);
+      const record = saved.record as Fields;
+      const visit = { type: "visit", id: record.id };
+      const branch = { type: "restaurant", id: record.restaurant_id };
+      expect(record.orders).toHaveLength(50);
+      const links = saved.orders as { id: string; dish_id: string }[];
+      expect(new Set(links.map((link) => link.dish_id)).size).toBe(50);
+      for (const [at, link] of links.entries()) {
+        expect(record.orders).toContainEqual(
+          expect.objectContaining({
+            ...link,
+            ...orders[at],
+            ordered_by: [{ id: kit, name: "Testplate Kit" }],
+            tasted_by: [{ id: user, name: "Testplate Max" }],
+          }),
+        );
+      }
+      const { id, dish_id } = links[49];
+      const order = { type: "order", id };
+      const dish = { type: "dish", id: dish_id };
+      expect(yield* call("get_record", order)).toMatchObject({
+        visit_id: visit.id,
+        changes: [{ id: saved.change_id }],
+      });
+      const wrongBranch = yield* call("log_visit", {
+        restaurant: south,
+        notes,
+        orders: [{ name: "Testplate Tea" }, { dish: dish_id }],
+      });
+      expect(wrongBranch.refused).toMatch(/orders\.1:.*cannot move/);
+      const later = yield* call("log_visit", {
+        restaurant: { name: " TESTPLATE CAFE ", address: " test block NORTH " },
+        date: "2022-01",
+        kind: "takeout",
+        notes: "Testplate takeout",
+        orders: [{ dish: dish_id }],
+      });
+      expect(later.record).toMatchObject({
+        restaurant_id: branch.id,
+        orders: [{ dish_id, name: null, description: null, price: null }],
+      });
+      const matches = yield* call("search", { words: orders[49].name, types: ["order"] });
+      expect(matches.results).toMatchObject([
+        { id, name: orders[49].name },
+        { date: "2022-01", name: orders[49].name, name_source: "dish" },
+      ]);
+      expect((matches.results as Fields[])[0]).not.toHaveProperty("name_source");
+      expect((yield* call("delete_record", { type: "family_member", id: user })).refused).toContain(
+        "Order",
+      );
+      yield* householdCommand("load");
+      expect(yield* call("search", { words: "Testplate", property: "Maple Street house" })).toEqual(
+        { results: [] },
+      );
+      const vendor = yield* call("save_vendor", { name: "Testplate Service" });
+      expect((yield* call("undo", { change_id: vendor.change_id })).taken_out).toEqual(
+        vendor.created,
+      );
+      expect(yield* call("get_record", visit)).toEqual(record);
+
+      const edit = yield* call("log_visit", {
+        id: visit.id,
+        notes: "Testplate corrected",
+        orders: [{ id, name: orders[0].name, ordered_by: [kit, "I"], tasted_by: [] }],
+      });
+      expect(yield* call("get_record", order)).toMatchObject({
+        dish_id: links[0].dish_id,
+        ordered_by: [{ id: kit }, { id: user }],
+        tasted_by: [],
+        price: 12.3,
+      });
+      expect((yield* call("undo", { change_id: edit.change_id })).restored).toHaveLength(2);
+      const removed = yield* call("delete_record", visit);
+      expect(removed.removed).toHaveLength(51);
+      expect(yield* call("get_record", dish)).toMatchObject(dish);
+      expect((yield* call("undo", { change_id: removed.change_id })).put_back).toHaveLength(51);
+      expect(yield* call("get_record", visit)).toMatchObject({
+        notes,
+        orders: record.orders,
+        attendees: record.attendees,
+      });
+      expect((yield* call("undo", { change_id: saved.change_id })).refused).toContain("Visit");
+      expect(yield* call("get_record", branch)).toMatchObject({
+        visits: [{ notes }, { notes: "Testplate takeout" }],
+      });
+      expect((yield* call("undo", { change_id: later.change_id })).taken_out).toHaveLength(2);
+      const undone = yield* call("undo", { change_id: saved.change_id });
+      expect(undone.taken_out).toHaveLength(102);
+      expect((yield* call("get_record", branch)).refused).toContain("no Restaurant");
+      expect((yield* call("undo", { change_id: undone.change_id })).put_back).toHaveLength(102);
+      expect(yield* call("get_record", visit)).toMatchObject({ notes, orders: record.orders });
     }),
   ),
 );

@@ -94,8 +94,6 @@ _Avoid_: Property, Vendor
 Something a Restaurant serves, including a drink or special. Its name, description and menu price belong to that branch.
 _Avoid_: Item, Order
 
-### Dining (planned)
-
 **Visit**:
 One recorded meal from a Restaurant, including takeout. A plan to eat there does not count. Its notes can say who wanted to try what next time and why.
 _Avoid_: Reservation, session
@@ -103,6 +101,8 @@ _Avoid_: Reservation, session
 **Order**:
 One Dish ordered on one Visit, as the menu described and priced it then. A shared plate is one Order. Tasting someone else's food does not make it your Order.
 _Avoid_: Dish, entire meal
+
+### Dining (planned)
 
 **Review**:
 One Family member's opinion of an Order or a Visit. It can include a rating, their own words, or whether they would order it again or return. Two Family members can give different Reviews of the same Order.

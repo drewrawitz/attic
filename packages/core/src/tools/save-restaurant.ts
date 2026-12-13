@@ -1,12 +1,13 @@
 import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { branchAt } from "../restaurant.ts";
 import { dataPatch, nameKey, nameText, runSave, SAVE_ANNOTATIONS, updateRow } from "../save.ts";
 import { defineTool, noRecord, optional, ToolError } from "../tool.ts";
 import { readRecord } from "./get-record.ts";
 
 export const saveRestaurant = defineTool({
   name: "save_restaurant",
-  description: `Corrects an existing Restaurant or adds verified details. Use search to find the branch by name and street address. Omit a field or send null to keep it.`,
+  description: `Corrects an existing Restaurant or adds verified details. Use search to find the branch by name and street address. Only log_visit creates a Restaurant, with its first meal. Omit a field or send null to keep it.`,
   input: Schema.Struct({
     id: Schema.String.annotate({ description: "The id of the Restaurant to update." }),
     name: optional(nameText("The corrected name of the Restaurant.")),
@@ -29,18 +30,15 @@ export const saveRestaurant = defineTool({
       const name = given.name ?? was.name;
       if (given.name || given.address) {
         const address = given.address ?? was.address;
-        const others = yield* sql<{ id: string; name: string }>`
-          SELECT id, name FROM restaurants WHERE address = ${address} AND id <> ${id}`;
-        const match = others.find((row) => nameKey(row.name) === nameKey(name));
+        const match = yield* branchAt(
+          name,
+          address,
+          confirm_distinct || nameKey(address) === nameKey(was.address),
+          id,
+        );
         if (match) {
           return yield* new ToolError({
             message: `Another Restaurant already has that name and address: "${match.name}" at "${address}" (${match.id}). Check the branch and use its id.`,
-          });
-        }
-        if (others.length && !confirm_distinct && nameKey(address) !== nameKey(was.address)) {
-          const candidates = others.map((row) => `"${row.name}" (${row.id})`).join(", ");
-          return yield* new ToolError({
-            message: `Already at "${address}": ${candidates}. Check the spelling. If this is a different Restaurant, send confirm_distinct: true.`,
           });
         }
       }

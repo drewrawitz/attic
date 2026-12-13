@@ -21,6 +21,8 @@ const TYPES = [
   "restaurant",
   "family_member",
   "dish",
+  "visit",
+  "order",
 ] as const;
 type Type = (typeof TYPES)[number];
 
@@ -37,7 +39,7 @@ const RECENT_CHANGES = 5;
 // Every statement names the record it reads `record`, and a list picks its rows by `record.id`.
 
 // The fields that hold JSON text. In a list they go in as JSON, not as a string of it.
-const JSON_FIELDS = new Set(["data", "last_work", "before", "after"]);
+const JSON_FIELDS = new Set(["data", "last_work", "before", "after", "ordered_by", "tasted_by"]);
 
 // One entry of a list: an object with these fields, each read from the column of that name.
 const entry = (fields: ReadonlyArray<string>) =>
@@ -108,6 +110,13 @@ const familyMembers = (name: string, ids: string) =>
     ["id", "name"],
     `SELECT id, name FROM family_members WHERE id IN (${ids}) ORDER BY name, id`,
   );
+
+// Keep the current Dish label separate from the name on the menu at the time.
+const ORDER_ROWS = `
+  SELECT serving.*, dish.name AS dish,
+         ${familyMembers("ordered_by", "SELECT family_member_id FROM order_members WHERE order_id = serving.id")},
+         ${familyMembers("tasted_by", "SELECT family_member_id FROM order_tasters WHERE order_id = serving.id")}
+    FROM orders AS serving JOIN dishes AS dish ON dish.id = serving.dish_id`;
 
 // Spaces as a list shows them, by name.
 const spaces = (where: string) =>
@@ -402,6 +411,11 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
              `SELECT id, name, description, price_cents, data FROM dishes
                WHERE restaurant_id = record.id ORDER BY name, id`,
            )},
+           ${list(
+             "visits",
+             ["id", "date", "kind", "notes"],
+             `SELECT id, date, kind, notes FROM visits WHERE restaurant_id = record.id ORDER BY date DESC, id DESC`,
+           )},
            ${changes(type)}, record.created_at, record.updated_at
       FROM restaurants AS record
      WHERE record.id = ?1`,
@@ -418,6 +432,37 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
            ${changes(type)}, record.created_at, record.updated_at
       FROM dishes AS record
       JOIN restaurants AS branch ON branch.id = record.restaurant_id
+     WHERE record.id = ?1`,
+
+  visit: (type) => `
+    SELECT record.id, record.date, record.kind, record.notes AS visit_notes, record.data,
+           record.restaurant_id, branch.name AS restaurant, branch.address,
+           ${familyMembers("attendees", "SELECT family_member_id FROM visit_attendees WHERE visit_id = record.id")},
+           ${list(
+             "orders",
+             [
+               "id",
+               "dish_id",
+               "dish",
+               "name",
+               "description",
+               "price_cents",
+               "modifications",
+               "data",
+               "ordered_by",
+               "tasted_by",
+             ],
+             `${ORDER_ROWS} WHERE serving.visit_id = record.id ORDER BY serving.id`,
+           )},
+           ${changes(type)}, record.created_at, record.updated_at
+      FROM visits AS record JOIN restaurants AS branch ON branch.id = record.restaurant_id
+     WHERE record.id = ?1`,
+
+  order: (type) => `
+    SELECT record.*, meal.date, meal.restaurant_id, branch.name AS restaurant, branch.address, ${changes(type)}
+      FROM (${ORDER_ROWS}) AS record
+      JOIN visits AS meal ON meal.id = record.visit_id
+      JOIN restaurants AS branch ON branch.id = meal.restaurant_id
      WHERE record.id = ?1`,
 };
 
@@ -498,7 +543,7 @@ Every record comes back with its own fields, with \`data\` as an object and mone
 - A Property has its Spaces, its Projects, its own Schedules, the Items at it now, the Work done at it, its Documents, and the Notes that stand alone at it.
 - A Schedule has the Work logged against it.
 - A Document has its text and what it is attached to. Its file is opened with get_document_link, which gives the User a link to it. A Note has what it is attached to.
-- A Restaurant has this branch's address and Dishes. Each Dish has the known menu wording and price.
+- A Restaurant has this branch's address, Dishes and recorded Visits. A Visit has plain text notes, attendees and Orders. On each Order, dish is the current Dish name. The name, description and price are from the meal. ordered_by includes those who shared it. tasted_by includes only those who tried a bite.
 - A Family member has aliases and may have stated tastes in \`data.dining\`. Only the Family member who represents the User has \`is_user\` set to 1. For others it is null. Pass their id as \`family_member\` to search for Items they own and Spaces they use. A Space lists them under \`family_members\` independently of Item ownership.
 
 A list with dates comes newest first. Newest is by the date as text, so Work dated only 2023 comes after Work dated 2023-06-12, and Work with no date comes last. A list has at most ${MOST_ENTRIES} entries, and \`lists_cut\` names the ones that were cut. A Document in a list comes without its text. Work's \`diy\` and a Schedule's \`active\` are 1 or 0. Pass the type and id of anything in a list back to get_record for the whole of it.`;
@@ -517,7 +562,9 @@ export const readRecord = Effect.fnUntraced(function* (type: Type, id: string) {
   }
 
   const row = type === "space" ? showingFromProperty(found as SpaceRow) : found;
-  return cut(formatRow({ type, ...row }));
+  // Keep plain text apart from the JSON list of Notes until after formatting.
+  const { visit_notes, ...record } = formatRow({ type, ...row });
+  return cut(visit_notes === undefined ? record : { ...record, notes: visit_notes });
 });
 
 export const getRecord = defineTool({
