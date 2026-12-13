@@ -368,4 +368,6 @@ test(
       );
     }),
   ),
+  // Two local Worker restarts plus the database setup and cleanup can exceed five seconds.
+  { timeout: 10_000 },
 );
