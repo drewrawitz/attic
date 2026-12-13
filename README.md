@@ -14,15 +14,16 @@ Attic has no app. Your own AI clients connect to a remote MCP server on Cloudfla
 
 ## Layout
 
-- `apps/server` is the Worker. Besides answering requests it has a nightly run, which a Cron Trigger fires: a list of chores in `src/nightly.ts`, run one after another. The first is the [backup](#backup) of the database.
+- `apps/server` is the Worker. Besides answering requests it has a nightly run, which a Cron Trigger fires: a list of chores in `src/nightly.ts`, run one after another. The first is the [nightly backup](#nightly-backup) of the database.
 - `packages/core` is the domain logic, written with Effect. Nothing in it is specific to Workers, so its tests run in Node.
   Every tool is declared there with `defineTool`, one file each in `src/tools/`, and listed in `src/index.ts`. The Worker registers whatever is on that list. A prompt, which `src/prompt.ts` describes, is a fixed text for a client to follow. `src/index.ts` has a list of those too, and the Worker registers it the same way.
   A tool that writes does its reads, builds its statements, and hands them to `Write` in `src/write.ts`. That runs them as one atomic batch, together with the Change that records them. `src/records.ts` is the one place that says what a record of each type is and what it points at. A Change's snapshots are built from it, and `undo` works from it. `src/save.ts` holds the rules every save tool follows.
   The rules about what a save names are each in one place too. `src/property.ts` works out the Current property, with today's date in the configured timezone. `src/space.ts` and `src/vendor.ts` find a Space or a Vendor by its name, or create it on first use. `src/category.ts` finds a Category, or lists the closest matches. `src/project.ts` finds a Project by its id. `src/note.ts` writes the optional Note of a save. `src/money.ts` takes an amount in dollars, stores it as cents, and writes one out in the configured currency.
 - `alchemy.run.ts` declares the Cloudflare resources: the Worker and its Cron Trigger, the D1 database, the R2 bucket, and the KV namespace.
 - `migrations/` is the database schema. It is applied on every deploy, and to the local database on every start.
-- `test/` runs the stack in `alchemy.run.ts` on local simulators. One file there runs no stack, and calls the code that runs the nightly chores.
+- `test/` runs the stack in `alchemy.run.ts` on local simulators. Two files there run no stack: one calls the code that runs the nightly chores, and one takes a [backup by hand](#backup-by-hand) from a stand-in for Cloudflare's API.
 - `household/` is a made-up household: one small set of records that the tests of the read tools share, and two commands that load it into a stage's database and remove it again.
+- `backup/` is `vp run backup`, which takes a [backup by hand](#backup-by-hand) of the database and the files.
 - `docs/adr/` records decisions and the reasons behind them.
 - `GLOSSARY.md` is the vocabulary used in code and docs.
 
@@ -134,7 +135,7 @@ Attic asks Google for the account's email and name and nothing else, and it does
    - Leave `ATTIC_DOMAIN` empty to use the workers.dev address.
    - Set `ATTIC_TIMEZONE` to the timezone you live in, as an IANA name such as `America/New_York`. It is where the tools read today's date, which decides whether a Property is still current on its last day. Left empty it is `UTC`, where the date is a day ahead or behind yours for part of every day.
    - Set `ATTIC_CURRENCY` to the currency your amounts are in, as an ISO code such as `EUR`. Attic stores an amount as a plain number, so the currency is only used to write one out in a Note, such as "Marked sold on 2026-09-20 for $450.00." Left empty it is `USD`.
-   - Leave the six settings of the backup empty for a first deploy. [Backup](#backup) says how to set them up afterwards.
+   - Leave the six settings of the nightly backup empty for a first deploy. [Nightly backup](#nightly-backup) says how to set them up afterwards, and [Backup by hand](#backup-by-hand) needs none of them.
 2. Deploy:
 
 ```bash
@@ -157,9 +158,29 @@ To deploy a second copy next to the first, pick another stage. Its Worker is nam
 vp exec alchemy deploy --stage staging
 ```
 
-### Backup
+### Backup by hand
 
-A copy of the data can leave Cloudflare every night, so that it outlives the deployment and the account. It is off until its six settings are in `.env`. Until then the nightly run does nothing, and says so in the log.
+`vp run backup` takes a copy of everything in Attic, whenever you run it: the database, and every file in R2, the Receipts and photos. Run it after you change something you would not want to record again (ADR 0018).
+
+It writes one zip into the folder named by `ATTIC_BACKUP_DIR` in `.env`, such as `~/attic-backups`. Point it at a folder that Google Drive for desktop, or another sync client, watches, and each backup leaves the machine by itself. The zip is only written there once it is whole, so the sync client never uploads half of one.
+
+```bash
+vp run backup
+```
+
+It backs up the stage `vp run deploy` deploys, with the same `CLOUDFLARE_API_TOKEN`, and finds the database and the bucket in Alchemy's state. A zip, such as `attic-backup-2026-12-12-194425.zip`, holds:
+
+- `database.sql`: an export of the database, as Cloudflare makes it.
+- `files/`: every file in R2, under its key, which is the id of its Document, with the ending of its type, as in `files/01M6MY4HWVGWCQ5YDTT2R84NAM.png`.
+- `manifest.json`: how many rows each table has, and for each file its key, size, type, MD5, and the Document it belongs to, with its title.
+
+Every file is checked against the MD5 R2 has for it, and the export has to load into SQLite. If anything fails, the command stops, says why, and leaves no zip. A Document whose file is not in R2 does not stop it: the command lists the Document, and so does the manifest.
+
+It needs nothing set up in Cloudflare. A file deleted from Attic stays in R2 for 30 days, so that undo can bring it back, and a backup in that time has it too, with no Document. The zip holds your Receipts and the details of your home, so it is as safe as the folder it is in and the account that folder syncs to. Restoring from it is not written down yet.
+
+### Nightly backup
+
+A copy of the database can also leave Cloudflare every night, pushed by the Worker itself. It does not copy the files. It is off until its six settings are in `.env`. Until then the nightly run does nothing, and says so in the log.
 
 Every night at 3 in the morning in `ATTIC_TIMEZONE`, the Worker asks Cloudflare for an export of the database and streams it into the backup bucket as `database/<date>.sql`, such as `database/2026-10-14.sql`. Where the clocks change for the summer, the run is at 4 in those months. The database answers nothing else while an export is being made, which is why this happens at night. A second run on the same day replaces that day's export. Attic only writes to the bucket and never deletes from it (ADR 0016).
 
