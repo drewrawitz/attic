@@ -5,6 +5,7 @@ import {
   dataPatch,
   definedColumns,
   insertRow,
+  nameKey,
   nameText,
   refuseGivenAndCleared,
   updateRow,
@@ -22,38 +23,70 @@ export const dishFields = Schema.Struct({
   clear: optional(Schema.Array(Schema.Literals(["description", "price"]))),
 });
 
+interface Dish {
+  readonly id: string;
+  readonly restaurant_id: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly price_cents: number | null;
+}
+
+// Read all the Dishes a call names at once, including ids from other branches so the
+// error can name them. A save by id alone gets its Restaurant from that Dish.
+export const dishesFor = Effect.fnUntraced(function* (
+  restaurant: string | undefined,
+  ids: readonly string[],
+  names: readonly string[],
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows =
+    ids.length + names.length === 0
+      ? []
+      : yield* sql<Dish>`
+    SELECT id, restaurant_id, name, description, price_cents FROM dishes
+     WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+        OR (restaurant_id = coalesce(${restaurant ?? null}, (SELECT restaurant_id FROM dishes WHERE id = ${ids[0] ?? null}))
+            AND name IN (SELECT value FROM json_each(${JSON.stringify(names)})))`;
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const branch = restaurant ?? byId.get(ids[0])?.restaurant_id;
+  const byName = new Map(
+    rows.filter((row) => row.restaurant_id === branch).map((row) => [nameKey(row.name), row]),
+  );
+  return {
+    branch,
+    named: (name: string | undefined) =>
+      name === undefined ? undefined : byName.get(nameKey(name)),
+    withId: Effect.fnUntraced(function* (id: string) {
+      const found = byId.get(id);
+      if (!found) return yield* noRecord("dish", id);
+      if (branch !== found.restaurant_id) {
+        return yield* new ToolError({
+          message: `Dish "${found.name}" (${id}) belongs to Restaurant "${found.restaurant_id}" and cannot move. Check the branch and use a Dish there.`,
+        });
+      }
+      return found;
+    }),
+  };
+});
+
 // The caller resolves the branch. It may be new in the same batch as the Dish.
 // A name without an id looks up a Dish without changing the spelling on its menu.
 export const planDish = Effect.fnUntraced(function* (
-  restaurant: string | undefined,
+  menu: Effect.Success<ReturnType<typeof dishesFor>>,
   given: typeof dishFields.Type,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const { id, name, price, description, data, clear = [] } = given;
   yield* refuseGivenAndCleared(given, clear);
-  const [byId] =
-    id === undefined
-      ? []
-      : yield* sql<{ restaurant_id: string; name: string }>`
-    SELECT restaurant_id, name FROM dishes WHERE id = ${id}`;
-  if (id !== undefined && !byId) return yield* noRecord("dish", id);
-  if (byId && restaurant !== undefined && restaurant !== byId.restaurant_id) {
-    return yield* new ToolError({
-      message: `Dish "${byId.name}" (${id}) belongs to Restaurant "${byId.restaurant_id}" and cannot move. Check the branch and use a Dish there.`,
-    });
-  }
-  const branch = restaurant ?? byId?.restaurant_id;
+  const byId = id === undefined ? undefined : yield* menu.withId(id);
+  const { branch } = menu;
   const menuName = name ?? byId?.name;
   if (branch === undefined || menuName === undefined) {
     return yield* new ToolError({
       message: "Give a Restaurant id and a Dish name, or the id of an existing Dish.",
     });
   }
-  const [byName] =
-    name === undefined
-      ? []
-      : yield* sql<{ id: string; name: string }>`
-    SELECT id, name FROM dishes WHERE restaurant_id = ${branch} AND name = ${name}`;
+  const byName = menu.named(name);
   if (id !== undefined && byName && byName.id !== id) {
     return yield* new ToolError({
       message: `This Restaurant already has a Dish named "${byName.name}" (${byName.id}). Use that id or give this Dish a different name.`,

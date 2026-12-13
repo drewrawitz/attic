@@ -118,6 +118,10 @@ export const DATA_KEYS = {
   dish: {
     course: "The course or menu section, such as appetizer, drinks or specials.",
   },
+  visit: {
+    occasion: "What brought everyone together for this meal.",
+    service: "Observations about the service on this Visit.",
+  },
 };
 
 /**
@@ -241,6 +245,8 @@ export const getSchema = defineTool({
 
       return {
         conventions: CONVENTIONS,
+        dining:
+          "Only visits record meals. visits.notes is plain text, including who wanted to try what next time and why. visit_attendees records attendance only. Each orders row is one serving at that Visit, with the name, description and price_cents known then. Join order_members for who ordered it (several for a shared plate), order_tasters for who only tried it. Count shared Orders once by orders.id. Only family_members.is_user = 1 means the User.",
         family_links:
           "item_owners links an Item to the Family members who own it. space_family_members links a Space to those who use it. Neither implies the other. An empty set means no one was recorded. To count a shared Item and its Price once, filter inventory with WHERE id IN (SELECT item_id FROM item_owners WHERE family_member_id IN ('id1', 'id2')).",
         partial_dates: PARTIAL_DATES,

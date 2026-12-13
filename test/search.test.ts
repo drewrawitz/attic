@@ -52,6 +52,8 @@ test(
                   "restaurant",
                   "family_member",
                   "dish",
+                  "visit",
+                  "order",
                 ],
               },
             }),

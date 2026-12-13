@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { dishFields, planDish } from "../dish.ts";
+import { dishesFor, dishFields, planDish } from "../dish.ts";
 import { runSave, SAVE_ANNOTATIONS } from "../save.ts";
 import { defineTool, noRecord, optional } from "../tool.ts";
 import { readRecord } from "./get-record.ts";
@@ -26,7 +26,12 @@ Copy only legible menu wording and known prices. Do not create a Dish just becau
         const [branch] = yield* sql`SELECT id FROM restaurants WHERE id = ${restaurant}`;
         if (!branch) return yield* noRecord("restaurant", restaurant);
       }
-      const dish = yield* planDish(restaurant, given);
+      const menu = yield* dishesFor(
+        restaurant,
+        given.id === undefined ? [] : [given.id],
+        given.name === undefined ? [] : [given.name],
+      );
+      const dish = yield* planDish(menu, given);
       const reply = yield* runSave([dish]);
       return { ...reply, record: yield* readRecord("dish", dish.id) };
     }),

@@ -19,6 +19,8 @@ export const RECORD_TYPES = [
   "document",
   "restaurant",
   "dish",
+  "visit",
+  "order",
 ] as const;
 
 export type RecordType = (typeof RECORD_TYPES)[number];
@@ -394,6 +396,55 @@ export const SHAPES = {
     namedBy: "name",
     pointerColumns: { restaurant_id: "restaurant" },
     unique: ["restaurant_id", "name"],
+  },
+  visit: {
+    table: "visits",
+    columns: ["id", "restaurant_id", "date", "kind", "notes", "data", "created_at", "updated_at"],
+    links: [
+      {
+        name: "attendees",
+        table: "visit_attendees",
+        from: "visit_id",
+        to: "family_member_id",
+        of: ["family_member"],
+      },
+    ],
+    namedBy: "date",
+    pointerColumns: { restaurant_id: "restaurant" },
+  },
+  order: {
+    table: "orders",
+    columns: [
+      "id",
+      "visit_id",
+      "dish_id",
+      "name",
+      "description",
+      "price_cents",
+      "modifications",
+      "data",
+      "created_at",
+      "updated_at",
+    ],
+    links: [
+      {
+        name: "ordered_by",
+        table: "order_members",
+        from: "order_id",
+        to: "family_member_id",
+        of: ["family_member"],
+      },
+      {
+        name: "tasted_by",
+        table: "order_tasters",
+        from: "order_id",
+        to: "family_member_id",
+        of: ["family_member"],
+      },
+    ],
+    // The Dish identifies the Order even when its historical menu name is unknown.
+    namedBy: { columns: ["dish_id"], between: "" },
+    pointerColumns: { visit_id: "visit", dish_id: "dish" },
   },
 } as const satisfies Readonly<Record<RecordType, RecordShape>>;
 

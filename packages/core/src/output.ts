@@ -18,6 +18,11 @@ const JSON_COLUMNS = new Set([
   "projects",
   "quotes",
   "dishes",
+  "visits",
+  "orders",
+  "attendees",
+  "ordered_by",
+  "tasted_by",
   "notes",
   "attached_to",
   "changes",
@@ -88,7 +93,12 @@ export const formatRow = (row: object): Record<string, unknown> =>
     Object.fromEntries(
       Object.entries(row).map(([column, value]) => [
         column,
-        JSON_COLUMNS.has(column) && typeof value === "string" ? storedJson(value) : value,
+        // Visit notes are plain text, even if the text happens to look like a JSON list.
+        JSON_COLUMNS.has(column) &&
+        typeof value === "string" &&
+        !(column === "notes" && "type" in row && row.type === "visit")
+          ? storedJson(value)
+          : value,
       ]),
     ),
   );
