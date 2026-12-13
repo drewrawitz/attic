@@ -28,7 +28,9 @@ import { compact, jsonRows, rowsIn } from "../sql.ts";
 import { defineTool, noRecord, optional, ToolError, type ToolAnnotations } from "../tool.ts";
 import { stepsAbout, Write, type Step } from "../write.ts";
 
-const DESCRIPTION = `Deletes one record, by its type and its id: an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, or a Family member. Deleting is an ordinary part of keeping the record right. Every delete is a Change, and undo puts back what a Change took out, so a delete made by mistake is undone with the \`change_id\` this returns.
+const DESCRIPTION = `Deletes one record, by its type and its id: an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, a Family member, a Dish, or a Dish interest. Deleting is an ordinary part of keeping the record right. Every delete is a Change, and undo puts back what a Change took out, so a delete made by mistake is undone with the \`change_id\` this returns.
+
+A Restaurant, a Family member or a Dish that another record uses cannot be deleted. That includes a withdrawn Dish interest. Delete a mistaken request by its dish_interest id. To withdraw it and keep its history, use save_dish instead.
 
 Delete a record that should not be there: one made by mistake, a duplicate, or an Item that was returned or thrown away. An Item that was sold, given away, lost, stolen, or destroyed is not deleted. It is kept for its money trail, so give it that \`status\` with save_item instead. An Item that was replaced, such as the old dishwasher, is deleted, and the Work done on it stays as the history of the Property.
 
@@ -65,6 +67,10 @@ type Replaceable = (typeof REPLACEABLE)[number];
 
 const takesReplacement = (type: RecordType): type is Replaceable =>
   REPLACEABLE.some((replaceable) => replaceable === type);
+
+// Beyond the types that can be merged, preserve dining references even after withdrawal.
+const refuseIfUsed = (type: Deletable) =>
+  takesReplacement(type) || type === "restaurant" || type === "family_member" || type === "dish";
 
 const NO_REPLACEMENT =
   "`replacement` is only for a Vendor, a Space, a Category, or a Project: it is the record that what uses the deleted one is pointed at instead. Leave it out for a record of any other type.";
@@ -330,8 +336,8 @@ const markingChanged = (
 // that have them in a link set: the links go. A foreign key would drop them on its own when the
 // records went, with no Change to say that those records lost them. So these run first, each
 // as a step about those records. Nothing here says what a column holds once the record it
-// points at is deleted. So a type that joins `records.ts` with a column that points at a
-// record of a type that takes no replacement stops the module from loading, until this does.
+// points at is deleted. Unless deletion is refused while in use, a new column pointing at a
+// deletable record stops the module from loading until this says what to do with it.
 const comingOffTexts = (way: WayOfUsing): ReadonlyArray<StatementText> => {
   if (way.by === "column") {
     throw new Error(
@@ -416,7 +422,7 @@ interface Deletion {
   readonly read: StatementText;
   /**
    * For each way, the statements by which the records that go come off what uses them. There
-   * are none for a type that takes a replacement: one of those that is in use is refused.
+   * are none for a type whose deletion is refused while it is in use.
    */
   readonly comingOff: ReadonlyArray<ReadonlyArray<StatementText>>;
 }
@@ -432,7 +438,7 @@ const deletionOf = (type: Deletable, shape: RecordShape): Deletion => {
         usedColumn(way, at, amongGoing(way.targetType), nameOfRow(way.shape, "record")),
       ),
     ),
-    comingOff: takesReplacement(type) ? [] : ways.map(comingOffTexts),
+    comingOff: refuseIfUsed(type) ? [] : ways.map(comingOffTexts),
   };
 };
 
@@ -568,7 +574,10 @@ const refuseWhileUsed = (record: Listed, usedBy: ReadonlyArray<Listed>) =>
     ? Effect.void
     : Effect.fail(
         notDeleted(
-          `the ${named(record)} is used by ${someOf(usedBy)}. To delete it all the same, give \`replacement\` the id of the ${term(record.type)} they should use instead. They are then pointed at that one, and this one is deleted, in one Change.`,
+          `the ${named(record)} is used by ${someOf(usedBy)}. ` +
+            (takesReplacement(record.type)
+              ? `To delete it all the same, give \`replacement\` the id of the ${term(record.type)} they should use instead. They are then pointed at that one, and this one is deleted, in one Change.`
+              : "Correct those records first or undo the Changes that created them."),
         ),
       );
 
@@ -649,7 +658,7 @@ const deletingAlone = Effect.fnUntraced(function* (type: Deletable, id: string) 
   const { record, goesToo, notes, usedPerWay, usedBy } = whatWasFound(type, id, found, ways);
 
   yield* refuseSchedule(found);
-  if (takesReplacement(type)) yield* refuseWhileUsed(record, usedBy);
+  if (refuseIfUsed(type)) yield* refuseWhileUsed(record, usedBy);
 
   // The ids of the records of a type that go, as the JSON list a statement is given.
   const going = [record, ...goesToo];

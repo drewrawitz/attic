@@ -20,6 +20,8 @@ const TYPES = [
   "note",
   "restaurant",
   "family_member",
+  "dish",
+  "dish_interest",
 ] as const;
 type Type = (typeof TYPES)[number];
 
@@ -135,6 +137,33 @@ const quotes = (where: string, names: "vendor" | "project") =>
        JOIN vendors AS vendor ON vendor.id = quote.vendor_id
       WHERE ${where}
       ORDER BY quote.quoted_on DESC, vendor.name COLLATE NOCASE, quote.id`,
+  );
+
+// Keep the branch beside each request: the same Dish name can appear at several locations.
+const interests = (where: string) =>
+  list(
+    "interests",
+    [
+      "id",
+      "dish_id",
+      "dish",
+      "restaurant_id",
+      "restaurant",
+      "address",
+      "family_member_id",
+      "family_member",
+      "requested_on",
+      "reason",
+      "active",
+    ],
+    `SELECT interest.*, dish.name AS dish, dish.restaurant_id, branch.name AS restaurant,
+            branch.address, member.name AS family_member
+       FROM dish_interests AS interest
+       JOIN dishes AS dish ON dish.id = interest.dish_id
+       JOIN restaurants AS branch ON branch.id = dish.restaurant_id
+       JOIN family_members AS member ON member.id = interest.family_member_id
+      WHERE ${where}
+      ORDER BY interest.requested_on DESC, interest.id DESC`,
   );
 
 // The Documents attached to the record, without their text. The dated ones come first, newest
@@ -386,14 +415,42 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
 
   restaurant: (type) => `
     SELECT record.id, record.name, record.address, record.data,
+           ${list(
+             "dishes",
+             ["id", "name", "description", "price_cents", "data"],
+             `SELECT id, name, description, price_cents, data FROM dishes
+               WHERE restaurant_id = record.id ORDER BY name, id`,
+           )},
+           ${interests("dish.restaurant_id = record.id")},
            ${changes(type)}, record.created_at, record.updated_at
       FROM restaurants AS record
      WHERE record.id = ?1`,
 
   family_member: (type) => `
     SELECT record.id, record.name, record.aliases, record.is_user, record.data,
+           ${interests("interest.family_member_id = record.id")},
            ${changes(type)}, record.created_at, record.updated_at
       FROM family_members AS record
+     WHERE record.id = ?1`,
+
+  dish: (type) => `
+    SELECT record.id, record.name, record.description, record.price_cents, record.data,
+           record.restaurant_id, branch.name AS restaurant, branch.address,
+           ${interests("interest.dish_id = record.id")},
+           ${changes(type)}, record.created_at, record.updated_at
+      FROM dishes AS record
+      JOIN restaurants AS branch ON branch.id = record.restaurant_id
+     WHERE record.id = ?1`,
+
+  dish_interest: (type) => `
+    SELECT record.id, record.dish_id, dish.name AS dish, dish.restaurant_id,
+           branch.name AS restaurant, branch.address, record.family_member_id,
+           member.name AS family_member, record.requested_on, record.reason, record.active, record.data,
+           ${changes(type)}, record.created_at, record.updated_at
+      FROM dish_interests AS record
+      JOIN dishes AS dish ON dish.id = record.dish_id
+      JOIN restaurants AS branch ON branch.id = dish.restaurant_id
+      JOIN family_members AS member ON member.id = record.family_member_id
      WHERE record.id = ?1`,
 };
 
@@ -474,10 +531,11 @@ Every record comes back with its own fields, with \`data\` as an object and mone
 - A Property has its Spaces, its Projects, its own Schedules, the Items at it now, the Work done at it, its Documents, and the Notes that stand alone at it.
 - A Schedule has the Work logged against it.
 - A Document has its text and what it is attached to. Its file is opened with get_document_link, which gives the User a link to it. A Note has what it is attached to.
-- A Restaurant has the street address of this branch.
+- A Restaurant has this branch's address and Dishes. Each Dish has the known menu wording and price.
+- A Restaurant, Dish or Family member lists requests to try a Dish under \`interests\`. A dish_interest has the original date and reason, with \`active\` set to 1 or null if withdrawn.
 - A Family member has aliases and may have stated tastes in \`data.dining\`. Only the Family member who represents the User has \`is_user\` set to 1. For others it is null.
 
-A list with dates comes newest first. Newest is by the date as text, so Work dated only 2023 comes after Work dated 2023-06-12, and Work with no date comes last. A list has at most ${MOST_ENTRIES} entries, and \`lists_cut\` names the ones that were cut. A Document in a list comes without its text. \`diy\` and \`active\` are 1 or 0. Pass the type and id of anything in a list back to get_record for the whole of it.`;
+A list with dates comes newest first. Newest is by the date as text, so Work dated only 2023 comes after Work dated 2023-06-12, and Work with no date comes last. A list has at most ${MOST_ENTRIES} entries, and \`lists_cut\` names the ones that were cut. A Document in a list comes without its text. Work's \`diy\` and a Schedule's \`active\` are 1 or 0. Pass the type and id of anything in a list back to get_record for the whole of it.`;
 
 /**
  * Reads one record with what hangs off it, the way get_record returns it. A tool that saves a

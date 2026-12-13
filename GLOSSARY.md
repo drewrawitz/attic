@@ -90,15 +90,19 @@ _Avoid_: Reminder, task, to-do, recurrence
 One establishment at a particular location. Two branches with the same name are two Restaurants. Only a Visit puts a meal on record.
 _Avoid_: Property, Vendor
 
+**Dish**:
+Something a Restaurant serves, including a drink or special. Its name, description and menu price belong to that branch.
+_Avoid_: Item, Order
+
+**Dish interest**:
+One Family member's dated request to try a Dish, even before anyone has ordered it. Withdrawing the request keeps its date and reason on record.
+_Avoid_: Order, stated preference
+
 ### Dining (planned)
 
 **Visit**:
 One recorded meal from a Restaurant, including takeout. A plan to eat there does not count.
 _Avoid_: Reservation, session
-
-**Dish**:
-Something a Restaurant serves, including a drink. A Family member can want to try a Dish before anyone has ordered it.
-_Avoid_: Item, Order
 
 **Order**:
 One Dish ordered on one Visit, as the menu described and priced it then. A shared plate is one Order. Tasting someone else's food does not make it your Order.

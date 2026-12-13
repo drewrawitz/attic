@@ -50,6 +50,8 @@ test(
                   "document",
                   "restaurant",
                   "family_member",
+                  "dish",
+                  "dish_interest",
                 ],
               },
             }),

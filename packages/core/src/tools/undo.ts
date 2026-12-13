@@ -647,7 +647,7 @@ const EVERY_READ: ReadonlyArray<ReadAbout> = [
 // Check the byte budget at module load, with every read included as an upper bound.
 compact(together(EVERY_READ));
 
-// Local D1 refuses all 77 reads together even below the byte limit: the Category walk
+// Local D1 refuses all reads together even below the byte limit: the Category walk
 // expands its CTEs in a statement that already names too many tables (ADR 0006).
 const READS_PER_STATEMENT = 10;
 
@@ -720,7 +720,13 @@ const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: Readon
     const shape: RecordShape = SHAPES[type];
     return flag ? "flag" : (shape.uniqueHolds ?? "name");
   });
-  const { flag = [], "name and address": branches = [], file = [], name: byName = [] } = conflicts;
+  const {
+    flag = [],
+    "name and address": branches = [],
+    "active request": requests = [],
+    file = [],
+    name: byName = [],
+  } = conflicts;
   const holder = ({ type, holder_id, holder_name }: NameHeld) =>
     named({ type, id: holder_id, name: holder_name });
   yield* refuseFor(
@@ -736,6 +742,12 @@ const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: Readon
         `The ${named(record)} would have the same name and address as the ${holder(record)}.`,
     ),
     "a Restaurant already has that name at that address. Correct the other Restaurant first or undo its Change:",
+  );
+  yield* refuseFor(
+    requests.map(
+      (record) => `The ${named(record)} would be active again alongside the ${holder(record)}.`,
+    ),
+    "a Family member would have two active requests for one Dish. Withdraw the current request first or undo its Change:",
   );
   // A Document's file is not its name, and nothing changes it. So the other Document was made
   // after this one was taken out, by a Change that can be undone first.

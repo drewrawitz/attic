@@ -26,11 +26,13 @@ it.effect("loading the made-up household and then removing it leaves every table
     yield* removeHousehold;
 
     expect(yield* everyTable).toEqual(before);
-    // The household leaves Family members, Restaurants, the Change log and upload requests alone.
+    // The household leaves Family members, dining, the Change log and upload requests alone.
     const untouched = Object.keys(before).filter((name) => loaded[name] === before[name]!.length);
     expect(untouched).toEqual([
       "change_records",
       "changes",
+      "dish_interests",
+      "dishes",
       "family_members",
       "restaurants",
       "upload_requests",

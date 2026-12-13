@@ -115,6 +115,9 @@ export const DATA_KEYS = {
     dining:
       'Stated tastes only: `likes`, `dislikes` and `preparation`, each keyed by slug, such as {"preparation":{"sauce":"on the side"}}. Set one slug to null to remove it. Never infer a preference from a Review.',
   },
+  dish: {
+    course: "The course or menu section, such as appetizer, drinks or specials.",
+  },
 };
 
 /**

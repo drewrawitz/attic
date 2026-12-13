@@ -11,7 +11,11 @@ const asClient = asClientWith(
   onDatabase(
     `DELETE FROM changes WHERE id IN (
      SELECT change_id FROM change_records
-      WHERE json_extract(coalesce(after, before), '$.name') ${OURS})`,
+      WHERE json_extract(coalesce(after, before), '$.name') ${OURS}
+         OR (entity_type = 'dish_interest' AND json_extract(coalesce(after, before), '$.family_member_id')
+             IN (SELECT id FROM family_members WHERE name ${OURS})))`,
+    `DELETE FROM dish_interests WHERE family_member_id IN (SELECT id FROM family_members WHERE name ${OURS})`,
+    `DELETE FROM dishes WHERE name ${OURS}`,
     `DELETE FROM restaurants WHERE name ${OURS}`,
     `DELETE FROM family_members WHERE name ${OURS}`,
     `DELETE FROM vendors WHERE name ${OURS}`,
@@ -162,6 +166,112 @@ test(
           types: ["family_member"],
         }),
       ).toEqual({ results: [] });
+    }),
+  ),
+);
+
+test(
+  "the Worker keeps one branch's menu and each person's request separate, even on undo",
+  asClient((call) =>
+    Effect.gen(function* () {
+      yield* householdCommand("remove");
+      const restaurant = "testplate-north";
+      const other = "testplate-south";
+      yield* onDatabase(`INSERT INTO restaurants (id, name, address) VALUES
+        ('${restaurant}', '${name}', '${north.address}'), ('${other}', '${name}', '${south.address}')`);
+      const data = { dining: { preparation: { sauce: "on the side" } } };
+      const user = yield* call("save_family_member", {
+        name: "Testplate One",
+        is_user: true,
+        data,
+      });
+      const member = { type: "family_member", id: made(user) };
+      const second = made(yield* call("save_family_member", { name: "Testplate Two" }));
+      const menu = {
+        restaurant,
+        name: "Testplate Ravioli",
+        description: "Ricotta,  sage\n& lemon",
+      };
+      const mine = { family_member: "I", requested_on: "2026-01", reason: "seasonal" };
+      const saved = yield* call("save_dish", { ...menu, price: 12.3, interest: mine });
+      expect(saved.created).toMatchObject([{ type: "dish" }, { type: "dish_interest" }]);
+      const [dish, request] = saved.created as [Listed, Listed];
+      const ref = { type: dish.type, id: dish.id };
+      const first = {
+        id: request.id,
+        family_member_id: member.id,
+        active: 1,
+        requested_on: mine.requested_on,
+        reason: mine.reason,
+      };
+      expect(saved.record).toMatchObject({
+        ...dish,
+        description: menu.description,
+        price: 12.3,
+        interests: [first],
+      });
+      const theirs = { family_member: second, requested_on: "2026-02-01", reason: "house special" };
+      const added = yield* call("save_dish", {
+        restaurant,
+        name: menu.name.toLowerCase(),
+        interest: theirs,
+      });
+      const next = { id: made(added), family_member_id: second, active: 1, reason: theirs.reason };
+      expect(added.updated).toEqual([]);
+      const branch = { type: "restaurant", id: restaurant };
+      expect(yield* call("get_record", branch)).toMatchObject({
+        dishes: [{ id: dish.id, price: 12.3, description: menu.description }],
+        interests: [next, first],
+      });
+      expect((yield* call("delete_record", branch)).refused).toContain(dish.id);
+      expect((yield* call("delete_record", member)).refused).toContain(request.id);
+      expect((yield* call("undo", { change_id: user.change_id })).refused).toContain(request.id);
+      expect((yield* call("undo", { change_id: saved.change_id })).refused).toContain(next.id);
+      const withdrew = yield* call("save_dish", {
+        id: dish.id,
+        interest: { family_member: "I", withdraw: true },
+      });
+      expect(withdrew).toMatchObject({
+        updated: [request],
+        record: { interests: [next, { ...first, active: null }] },
+      });
+      expect(yield* call("get_record", { type: request.type, id: request.id })).toMatchObject({
+        ...first,
+        active: null,
+        changes: [{ id: withdrew.change_id }, { id: saved.change_id }],
+      });
+      expect(yield* call("search", { words: "seasonal north ravioli" })).toMatchObject({
+        results: [{ ...request, active: null, dish_id: dish.id, address: north.address }],
+      });
+      expect(yield* call("undo", { change_id: withdrew.change_id })).toMatchObject({
+        restored: [request],
+      });
+      expect(yield* call("get_record", ref)).toEqual(added.record);
+      const southDish = yield* call("save_dish", { restaurant: other, name: menu.name });
+      expect(southDish.record).toMatchObject({ price: null, description: null, interests: [] });
+      expect((yield* call("save_dish", { id: dish.id, restaurant: other })).refused).toContain(
+        "cannot move",
+      );
+      expect((yield* call("save_dish", { id: dish.id, price: 12.301 })).refused).toContain(
+        "two decimal places",
+      );
+      expect(
+        (yield* call("save_dish", { id: dish.id, price: 0, description: "Fresh sage" })).record,
+      ).toMatchObject({ ...dish, price: 0, interests: [next, first] });
+      expect(yield* call("get_record", member)).toMatchObject({ data, interests: [first] });
+      expect(yield* call("get_record", { type: "dish", id: made(southDish) })).toEqual(
+        southDish.record,
+      );
+      yield* householdCommand("load");
+      expect(yield* call("search", { words: "fresh north", types: ["dish"] })).toMatchObject({
+        results: [{ ...dish, address: north.address }],
+      });
+      expect(yield* call("search", { words: "ravioli", property: "Maple Street house" })).toEqual({
+        results: [],
+      });
+      expect(yield* call("search", { words: "fridge", types: ["item"] })).toMatchObject({
+        results: [{ id: "seed-item-fridge" }],
+      });
     }),
   ),
 );
