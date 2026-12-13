@@ -1,11 +1,11 @@
 import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { branchAt } from "../restaurant.ts";
-import { dataPatch, nameKey, nameText, runSave, SAVE_ANNOTATIONS, updateRow } from "../save.ts";
-import { defineTool, noRecord, optional, ToolError } from "../tool.ts";
-import { readRecord } from "./get-record.ts";
+import { dataPatch, nameKey, nameText, updateRow } from "../save.ts";
+import { defineSave } from "../save-tool.ts";
+import { noRecord, optional, ToolError } from "../tool.ts";
 
-export const saveRestaurant = defineTool({
+export const saveRestaurant = defineSave({
   name: "save_restaurant",
   description: `Corrects an existing Restaurant or adds verified details. Use search to find the branch by name and street address. Only log_visit creates a Restaurant, with its first meal. Omit a field or send null to keep it.`,
   input: Schema.Struct({
@@ -20,8 +20,7 @@ export const saveRestaurant = defineTool({
     ),
     data: optional(dataPatch("Verified facts such as cuisine, neighborhood and menu_url.")),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({ id, confirm_distinct, data, ...given }) =>
+  plan: ({ id, confirm_distinct, data, ...given }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const [was] = yield* sql<{ name: string; address: string }>`
@@ -43,7 +42,6 @@ export const saveRestaurant = defineTool({
         }
       }
       const record = { type: "restaurant", id, name } as const;
-      const reply = yield* runSave([updateRow(sql, record, given, data)]);
-      return { ...reply, record: yield* readRecord(record.type, id) };
+      return { steps: [updateRow(sql, record, given, data)], show: record };
     }),
 });

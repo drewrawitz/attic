@@ -85,10 +85,15 @@ export class Write extends Context.Service<
   Write,
   {
     /**
-     * Runs the statements and records the Change. Returns the id of the Change. `undoes` is
-     * the id of the Change these steps reverse, when the write is an undo.
+     * Runs the statements and records the Change. An undo must claim the next row of the
+     * Change log as it was when the checks began. A keyed save claims its key here too.
      */
-    readonly run: (steps: ReadonlyArray<Step>, undoes?: string) => Effect.Effect<string, SqlError>;
+    readonly run: (
+      steps: ReadonlyArray<Step>,
+      claim?:
+        | { readonly id: string; readonly nextRow: number }
+        | { readonly key: string; readonly hash: string; readonly result: string },
+    ) => Effect.Effect<string, SqlError>;
   }
 >()("@attic/core/Write") {
   /** The write of one call of the tool with this name. */
@@ -102,7 +107,7 @@ export class Write extends Context.Service<
         let written = false;
 
         return Write.of({
-          run: Effect.fnUntraced(function* (steps, undoes) {
+          run: Effect.fnUntraced(function* (steps, claim) {
             // One call is one Change. Two writes would be two batches, and the first would
             // stand if the second failed.
             if (written) {
@@ -126,8 +131,16 @@ export class Write extends Context.Service<
                 ]);
               });
 
+            // With a null rowid SQLite appends. An undo names the row instead, so any
+            // intervening append makes this INSERT fail and stops the whole batch.
+            const append =
+              claim && "key" in claim
+                ? sql`INSERT INTO changes (id, tool, idempotency_key, request_hash, save_result)
+                    VALUES (${change}, ${tool}, ${claim.key}, ${claim.hash}, ${claim.result})`
+                : sql`INSERT INTO changes (rowid, id, tool, undoes)
+                    VALUES (${claim?.nextRow ?? null}, ${change}, ${tool}, ${claim?.id ?? null})`;
             yield* batch.run([
-              sql`INSERT INTO changes (id, tool, undoes) VALUES (${change}, ${tool}, ${undoes ?? null})`,
+              append,
               ...recorded("before"),
               ...new Set(steps.map(({ statement }) => statement)),
               ...recorded("after"),

@@ -2,16 +2,16 @@ import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { newNote, NOTED, type Noted } from "../note.ts";
 import { propertyFor, propertyNamed } from "../property.ts";
-import { nameText, noteText, runSave, SAVE_ANNOTATIONS } from "../save.ts";
+import { nameText, noteText } from "../save.ts";
+import { defineSave } from "../save-tool.ts";
 import { term } from "../records.ts";
-import { defineTool, noRecord, optional, ToolError } from "../tool.ts";
-import { readRecord } from "./get-record.ts";
+import { noRecord, optional, ToolError } from "../tool.ts";
 
 const DESCRIPTION = `Adds a Note: a dated piece of free text for a fact that fits nowhere else, such as "Breaker 14 is the garage" or "The HOA approved the fence color". First check that the fact has no better place. A model number or a paint color goes in a record's \`data\`, and something that was done is logged as Work.
 
 A Note stands alone at a Property, or is attached to one record: an Item, Work, a Vendor, a Space, or a Project. To attach it, give \`attach_to\` the record's type and id, as search and get_record give them. A Note on a record takes that record's Property, so \`property\` is left out. A Note that stands alone goes to the Property given in \`property\`, or to the one Current property when none is given, and it shows on that Property's record.
 
-Each call adds a new Note, and none replaces an earlier one. What comes back is the id of the Change that recorded it, and the Note as get_record returns it, with what it is attached to.`;
+Each save adds a new Note, and none replaces an earlier one. What comes back is the id of the Change that recorded it, and the Note as get_record returns it, with what it is attached to.`;
 
 // Where each type of record a Note can be attached to is kept: its table, and the column its
 // name or title is in.
@@ -46,7 +46,7 @@ const attached = ({ type, id }: Noted) =>
     return record === undefined ? yield* noRecord(type, id) : record;
   });
 
-export const addNote = defineTool({
+export const addNote = defineSave({
   name: "add_note",
   description: DESCRIPTION,
   input: Schema.Struct({
@@ -68,8 +68,7 @@ export const addNote = defineTool({
       ),
     ),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({ body, attach_to: on, property: given }) =>
+  plan: ({ body, attach_to: on, property: given }) =>
     Effect.gen(function* () {
       // A Note on a record takes that record's Property, so a Property given beside it can
       // only agree.
@@ -85,6 +84,6 @@ export const addNote = defineTool({
 
       const propertyId = on === undefined ? (yield* propertyFor(given)).id : yield* propertyOf(on);
       const step = yield* newNote(body, propertyId, on);
-      return { ...(yield* runSave([step])), record: yield* readRecord("note", step.id) };
+      return { steps: [step], show: { type: "note", id: step.id } };
     }),
 });

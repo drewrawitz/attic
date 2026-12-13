@@ -19,17 +19,15 @@ import {
   referredOnce,
   refuseGivenAndCleared,
   replaceLinks,
-  runSave,
-  SAVE_ANNOTATIONS,
   updateRow,
   valueOrCleared,
 } from "../save.ts";
+import { defineSave } from "../save-tool.ts";
 import { rowsIn } from "../sql.ts";
-import { defineTool, noRecord, optional, ToolError } from "../tool.ts";
+import { noRecord, optional, ToolError } from "../tool.ts";
 import { Ids } from "../write.ts";
-import { readRecord } from "./get-record.ts";
 
-const DESCRIPTION = `Logs a Visit in one undoable Change: when and where the meal happened, what each person tried and what they thought. Give a Restaurant id or its name and street address together. A new branch is created with its first Visit. No lookup or roster is required. Each call without a Visit id adds a meal, even on the same date.
+const DESCRIPTION = `Logs a Visit in one undoable Change: when and where the meal happened, what each person tried and what they thought. Give a Restaurant id or its name and street address together. A new branch is created with its first Visit. No lookup or roster is required. Each new save without a Visit id adds a meal, even on the same date.
 
 Give one Order per serving. For one shared plate put everyone who shared it in ordered_by. Put someone who only tried a bite in tasted_by instead. Use Family member ids or "I" for the User. Keep future ideas only in notes, for example "I want the ravioli next time because I liked the sauce. Kit wants the bisque."
 
@@ -39,7 +37,9 @@ Don't ask for prices or a Receipt. From a menu screenshot, use menu.description 
 
 Save the recap first. For photos, menu pages or a Receipt the User wants to keep, pass the returned ids to request_upload_link in one files list. Each upload is a separate Change.
 
-To correct a Visit, give its id and the id of each Order to correct. A new name selects or creates the Dish at this branch. To correct only the wording, include the current Dish id in dish. Entries without ids add Orders. Omitted Orders stay. Leave out a field or send null to keep it. Use clear to empty a field. Returns the Change id, the Visit as get_record shows it and Order and Dish ids in input order.`;
+To correct a Visit, give its id and the id of each Order to correct. A new name selects or creates the Dish at this branch. To correct only the wording, include the current Dish id in dish. Entries without ids add Orders. Omitted Orders stay. Leave out a field or send null to keep it. Use clear to empty a field.
+
+Returns the Change id, Order and Dish ids in input order, and the Visit as get_record shows it. If the reply has visit_id instead of record, the save succeeded. Use get_record for the details.`;
 
 const Branch = Schema.Struct({
   name: nameText("Restaurant name."),
@@ -230,7 +230,7 @@ const planOrders = Effect.fnUntraced(function* (
   );
 });
 
-export const logVisit = defineTool({
+export const logVisit = defineSave({
   name: "log_visit",
   description: DESCRIPTION,
   input: Schema.Struct({
@@ -261,8 +261,7 @@ export const logVisit = defineTool({
     clear: optional(Schema.Array(Schema.Literals(["kind", "notes"]))),
     orders: optional(Schema.Array(Order).check(Schema.isMaxLength(MOST_IN_ONE_CALL))),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({
+  plan: ({
     id,
     restaurant,
     confirm_distinct = false,
@@ -307,17 +306,16 @@ export const logVisit = defineTool({
           ? []
           : replaceLinks(sql, row, "attendees", yield* family.resolve(attendees));
       const planned = yield* planOrders(visit.id, branch.id, date === now, orders, family, plan);
-      const reply = yield* runSave([
-        ...branch.steps,
-        row,
-        ...attendance,
-        ...planned.flatMap(({ steps }) => steps),
-        ...(yield* plan(visit, family.member, overall)),
-      ]);
       return {
-        ...reply,
-        record: yield* readRecord("visit", visit.id),
+        steps: [
+          ...branch.steps,
+          row,
+          ...attendance,
+          ...planned.flatMap(({ steps }) => steps),
+          ...(yield* plan(visit, family.member, overall)),
+        ],
         orders: planned.map(({ order }) => order),
+        show: visit,
       };
     }),
 });

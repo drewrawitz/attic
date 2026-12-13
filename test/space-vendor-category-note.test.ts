@@ -120,6 +120,10 @@ test(
           inputSchema: expect.objectContaining({
             type: "object",
             ...input,
+            properties: {
+              ...input.properties,
+              idempotency_key: optional({ type: "string", maxLength: 128 }),
+            },
             additionalProperties: false,
           }),
           // MCP has a client assume a tool may destroy things unless it says otherwise.

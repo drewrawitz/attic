@@ -2,19 +2,10 @@ import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { partialDate } from "../dates.ts";
 import { everyProperty, propertiesThere } from "../property.ts";
-import {
-  columnsToSet,
-  dataPatch,
-  insertRow,
-  nameText,
-  runSave,
-  SAVE_ANNOTATIONS,
-  updateRow,
-  type SaveStep,
-} from "../save.ts";
-import { defineTool, optional, ToolError } from "../tool.ts";
+import { columnsToSet, dataPatch, insertRow, nameText, updateRow } from "../save.ts";
+import { defineSave } from "../save-tool.ts";
+import { optional, ToolError } from "../tool.ts";
 import { Ids } from "../write.ts";
-import { readRecord } from "./get-record.ts";
 
 const NO_NAME = "Give a name to create a Property, or the id of the Property to update.";
 
@@ -28,7 +19,7 @@ A field that is left out, or sent as null, stays as it is. To empty a field, nam
 
 What comes back is the id of the Change that recorded the save, the Property as created or updated, and the whole record as get_record returns it.`;
 
-export const saveProperty = defineTool({
+export const saveProperty = defineSave({
   name: "save_property",
   description: DESCRIPTION,
   input: Schema.Struct({
@@ -67,8 +58,7 @@ export const saveProperty = defineTool({
       }),
     ),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({ id, data, clear, ...given }) =>
+  plan: ({ id, data, clear, ...given }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const ids = yield* Ids;
@@ -79,11 +69,6 @@ export const saveProperty = defineTool({
       const existing =
         id === undefined ? byName : properties.find((property) => property.id === id);
 
-      // Runs the one step of the save, and replies with what it saved and the whole record.
-      const save = Effect.fnUntraced(function* (step: SaveStep) {
-        return { ...(yield* runSave([step])), record: yield* readRecord("property", step.id) };
-      });
-
       if (existing === undefined) {
         if (id !== undefined) {
           return yield* new ToolError({
@@ -92,7 +77,7 @@ export const saveProperty = defineTool({
         }
         if (given.name === undefined) return yield* new ToolError({ message: NO_NAME });
         const property = { type: "property", id: yield* ids.next, name: given.name } as const;
-        return yield* save(insertRow(sql, property, columns, data));
+        return { steps: [insertRow(sql, property, columns, data)], show: property };
       }
 
       if (byName !== undefined && byName.id !== existing.id) {
@@ -111,6 +96,6 @@ export const saveProperty = defineTool({
         id: existing.id,
         name: newName ?? existing.name,
       } as const;
-      return yield* save(updateRow(sql, property, sets, data));
+      return { steps: [updateRow(sql, property, sets, data)], show: property };
     }),
 });

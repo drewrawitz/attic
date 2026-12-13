@@ -46,6 +46,7 @@ test(
         inputSchema: expect.objectContaining({
           type: "object",
           properties: {
+            idempotency_key: optional({ type: "string", maxLength: 128 }),
             id: optional({ type: "string" }),
             name: optional({ type: "string" }),
             tenure: optional({ type: "string", enum: ["own", "rent", "other"] }),
@@ -155,7 +156,7 @@ test(
     Effect.gen(function* () {
       const { refused } = yield* call("save_property", { name: BIRCH, sqft: 240, note: "x" });
       const fields =
-        "There is no field with this name. The fields are: id, name, tenure, address, start_on, end_on, data, clear. A fact with no field of its own goes inside data.";
+        "There is no field with this name. The fields are: id, name, tenure, address, start_on, end_on, data, clear, idempotency_key. A fact with no field of its own goes inside data.";
       expect(refused).toBe(
         `Input validation error: Invalid arguments for tool save_property: sqft: ${fields}, note: ${fields}`,
       );

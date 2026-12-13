@@ -1088,10 +1088,10 @@ it.effect("a field log_work does not have is turned away by name, in a list as w
     const goesInData = "A fact with no field of its own goes inside data.";
     for (const field of ["schedule_id", "permit", "price", "items"]) {
       expect(yield* logging({ ...roof, [field]: "A-1" }), field).toEqual({
-        refused: `${field}: ${fields}, work. ${goesInData}`,
+        refused: `${field}: ${fields}, work, idempotency_key. ${goesInData}`,
       });
     }
-    // An entry of a list has every field but `work`.
+    // Neither the list nor its key belongs inside an entry.
     expect(yield* logging({ work: [roof, { ...roof, permit: "A-1" }] })).toEqual({
       refused: `work.1.permit: ${fields}. ${goesInData}`,
     });

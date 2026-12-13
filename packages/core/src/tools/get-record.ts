@@ -211,7 +211,7 @@ const changeRows = (where: string) => `
     FROM change_records AS touched
     JOIN changes AS change ON change.id = touched.change_id
    WHERE ${where}
-   ORDER BY change.created_at DESC, change.id DESC, touched.entity_id`;
+   ORDER BY change.created_at DESC, change.rowid DESC, touched.entity_id`;
 
 // The Changes that touched the record, newest first, each with the record as it was before and
 // after.

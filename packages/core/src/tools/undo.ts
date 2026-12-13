@@ -1,4 +1,4 @@
-import { Array as Arr, Clock, Effect, Schema } from "effect";
+import { Array as Arr, Clock, Effect, Result, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { DAYS_A_FILE_IS_KEPT, pastKeeping } from "../document.ts";
 import {
@@ -31,6 +31,7 @@ What an undo does to a record depends on what the Change did to it. A record the
 
 An undo is refused, and nothing is written, when it would lose something, or leave records as no save would:
 - A record the Change touched has been changed again since. The error lists the later Changes, newest first. Undo those first, in that order, and then this one.
+- Another Change was saved while undo was checking, even on a different record. Try again so undo can check the latest records.
 - The Change was undone already. The error says which Change undid it.
 - A record it would take out is in use, because another record points at it now: an Item bought from a Vendor the Change made, or a Note added to an Item it created. The error names what uses it. Point those records elsewhere first, or undo the Changes that made them use it.
 - A record it would bring back pointed at one that is not there now, such as an Item whose Vendor was taken out by another undo. The error says which record is missing and which Change took it out. Undo that Change first.
@@ -229,6 +230,7 @@ interface Later {
 }
 
 // Every such Change, newest first, in the order get_record lists a record's Changes.
+// Two writes can share a millisecond. Their ids were made before the batches ran.
 const LATER = `
   SELECT DISTINCT later.id, later.tool, later.created_at, later.undoes
     FROM change_records AS mine
@@ -236,13 +238,14 @@ const LATER = `
       ON theirs.entity_type = mine.entity_type AND theirs.entity_id = mine.entity_id
     JOIN changes AS later ON later.id = theirs.change_id
    WHERE mine.change_id = to_undo.id
-     AND (later.created_at, later.id) > (to_undo.created_at, to_undo.id)
-   ORDER BY later.created_at DESC, later.id DESC`;
+     AND (later.created_at, later.rowid) > (to_undo.created_at, to_undo.rowid)
+   ORDER BY later.created_at DESC, later.rowid DESC`;
 
 // What an undo reads of the Change `?1` first, in one statement: one row, or none when there
-// is no such Change.
+// is no such Change. Read the next free row in the same snapshot as the first conflict check.
 const CHANGE = compact(`
   SELECT to_undo.created_at,
+         (SELECT max(rowid) + 1 FROM changes) AS next_row,
          ${jsonRows(["type", "id", "name", "outcome"], TOUCHED)} AS touched,
          ${jsonRows(["id", "tool", "created_at", "undoes"], LATER)} AS later
     FROM changes AS to_undo
@@ -884,10 +887,12 @@ export const undo = defineTool({
   run: ({ change_id: toUndo }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const [change] = yield* sql.unsafe<{ created_at: string; touched: string; later: string }>(
-        CHANGE,
-        [toUndo],
-      );
+      const [change] = yield* sql.unsafe<{
+        created_at: string;
+        next_row: number;
+        touched: string;
+        later: string;
+      }>(CHANGE, [toUndo]);
       if (change === undefined) return yield* noChange(toUndo);
       const touched = yield* touchedBy(toUndo, JSON.parse(change.touched));
 
@@ -907,14 +912,30 @@ export const undo = defineTool({
       const steps = REVERSALS.flatMap(({ type, outcomes, text }) =>
         stepsAbout(pick(touched, type, outcomes), sql.unsafe(text, [toUndo])),
       );
-      const theUndo = yield* (yield* Write).run(steps, toUndo);
+      const write = yield* Write;
+      const theUndo = yield* Effect.result(
+        write.run(steps, { id: toUndo, nextRow: change.next_row }),
+      );
+      if (Result.isFailure(theUndo)) {
+        // D1 gives every batch failure the same error type. Check who took the row
+        // rather than guessing from the driver's message.
+        const [other] = yield* sql<{ id: string; undoes: string | null }>`
+          SELECT id, undoes FROM changes WHERE rowid = ${change.next_row}`;
+        if (!other) return yield* Effect.fail(theUndo.failure);
+        return yield* new ToolError({
+          message:
+            other.undoes === toUndo
+              ? `The Change "${toUndo}" was undone by the Change "${other.id}". Check the record with get_record.`
+              : `Nothing was undone, because the Change "${other.id}" was saved during the checks. Try undo again for "${toUndo}" to check the latest records.`,
+        });
+      }
 
       const those = (outcome: Outcome) =>
         touched
           .filter((record) => record.outcome === outcome)
           .map(({ type, id, name }): Listed => ({ type, id, name }));
       return {
-        change_id: theUndo,
+        change_id: theUndo.success,
         taken_out: those("taken_out"),
         restored: those("restored"),
         put_back: those("put_back"),

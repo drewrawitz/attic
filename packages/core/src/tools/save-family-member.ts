@@ -7,13 +7,11 @@ import {
   insertRow,
   MOST_IN_ONE_CALL,
   nameText,
-  runSave,
-  SAVE_ANNOTATIONS,
   updateRow,
 } from "../save.ts";
-import { defineTool, noRecord, optional, ToolError } from "../tool.ts";
+import { defineSave } from "../save-tool.ts";
+import { noRecord, optional, ToolError } from "../tool.ts";
 import { Ids } from "../write.ts";
-import { readRecord } from "./get-record.ts";
 
 const DESCRIPTION = `Saves the User or another Family member by name. Use save_vendor for contractors and other service providers. A Family member needs no Property or meal. Saving one grants no access to Attic.
 
@@ -29,7 +27,7 @@ interface FamilyMember {
 
 const candidate = (member: FamilyMember) => `"${member.name}" (${member.id})`;
 
-export const saveFamilyMember = defineTool({
+export const saveFamilyMember = defineSave({
   name: "save_family_member",
   description: DESCRIPTION,
   input: Schema.Struct({
@@ -59,8 +57,7 @@ export const saveFamilyMember = defineTool({
       ),
     ),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({ id, name, aliases, is_user, data }) =>
+  plan: ({ id, name, aliases, is_user, data }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       if (name === undefined && id === undefined) {
@@ -124,7 +121,6 @@ export const saveFamilyMember = defineTool({
         is_user: is_user === undefined ? undefined : is_user ? 1 : null,
       });
       const save = was ? updateRow : insertRow;
-      const reply = yield* runSave([save(sql, record, columns, data)]);
-      return { ...reply, record: yield* readRecord(record.type, record.id) };
+      return { steps: [save(sql, record, columns, data)], show: record };
     }),
 });

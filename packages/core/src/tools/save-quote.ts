@@ -10,15 +10,13 @@ import {
   insertRow,
   nameText,
   refuseGivenAndCleared,
-  runSave,
-  SAVE_ANNOTATIONS,
   updateRow,
   valueOrCleared,
 } from "../save.ts";
-import { defineTool, noRecord, optional, ToolError } from "../tool.ts";
+import { defineSave } from "../save-tool.ts";
+import { noRecord, optional, ToolError } from "../tool.ts";
 import { vendorOrNew } from "../vendor.ts";
 import { Ids } from "../write.ts";
-import { readRecord } from "./get-record.ts";
 
 const NO_PROJECT_OR_VENDOR =
   "Give a Project and a Vendor to save a Quote, or the id of the Quote to update.";
@@ -69,7 +67,7 @@ const quoteFrom = Effect.fnUntraced(function* (projectId: string, vendorId: stri
   return quote;
 });
 
-export const saveQuote = defineTool({
+export const saveQuote = defineSave({
   name: "save_quote",
   description: DESCRIPTION,
   input: Schema.Struct({
@@ -100,8 +98,7 @@ export const saveQuote = defineTool({
       }),
     ),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: (given) =>
+  plan: (given) =>
     Effect.gen(function* () {
       const { id, data, clear = [] } = given;
       const sql = yield* SqlClient.SqlClient;
@@ -164,7 +161,9 @@ export const saveQuote = defineTool({
           ? insertRow(sql, quote, columns, data)
           : updateRow(sql, quote, columns, data);
 
-      const reply = yield* runSave([...vendor.steps, row]);
-      return { ...reply, project: yield* readRecord("project", project.id) };
+      return {
+        steps: [...vendor.steps, row],
+        show: { type: "project", id: project.id, as: "project" },
+      };
     }),
 });

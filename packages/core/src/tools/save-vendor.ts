@@ -1,18 +1,10 @@
 import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { noteOn } from "../note.ts";
-import {
-  columnsToSet,
-  dataPatch,
-  nameText,
-  noteText,
-  runSave,
-  SAVE_ANNOTATIONS,
-  updateRow,
-} from "../save.ts";
-import { defineTool, optional, ToolError } from "../tool.ts";
+import { columnsToSet, dataPatch, nameText, noteText, updateRow } from "../save.ts";
+import { defineSave } from "../save-tool.ts";
+import { optional, ToolError } from "../tool.ts";
 import { vendorOrNew } from "../vendor.ts";
-import { readRecord } from "./get-record.ts";
 
 const NO_NAME = "Give a name to create a Vendor, or the id of the Vendor to update.";
 
@@ -28,7 +20,7 @@ The other save tools create a Vendor on first use, when they name one that is no
 
 What comes back is the id of the Change that recorded the save, the Vendor and the Note as created or updated, and the whole Vendor as get_record returns it.`;
 
-export const saveVendor = defineTool({
+export const saveVendor = defineSave({
   name: "save_vendor",
   description: DESCRIPTION,
   input: Schema.Struct({
@@ -57,8 +49,7 @@ export const saveVendor = defineTool({
       }),
     ),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({ id, name, data, note, clear, ...given }) =>
+  plan: ({ id, name, data, note, clear, ...given }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const columns = yield* columnsToSet(given, clear);
@@ -98,6 +89,6 @@ export const saveVendor = defineTool({
       const step = yield* id === undefined ? byName : byId(id);
       // A Vendor has no Property, so a Note on one has none.
       const steps = [step, ...(yield* noteOn(note, null, { type: "vendor", id: step.id }))];
-      return { ...(yield* runSave(steps)), record: yield* readRecord("vendor", step.id) };
+      return { steps, show: { type: "vendor", id: step.id } };
     }),
 });

@@ -313,7 +313,7 @@ it.effect("a Quote takes no Note, and a field it does not have is turned away by
       yield* saving({ project: LIGHTING, vendor: "Lumen Yard", note: "Valid for 30 days." }),
     ).toEqual({
       refused:
-        "note: There is no field with this name. The fields are: id, project, vendor, amount, quoted_on, data, clear. A fact with no field of its own goes inside data.",
+        "note: There is no field with this name. The fields are: id, project, vendor, amount, quoted_on, data, clear, idempotency_key. A fact with no field of its own goes inside data.",
     });
     expect((yield* saving({ id: GLOW, clear: ["vendor"] })).refused).toContain("clear");
     expect(yield* counting).toEqual(before);

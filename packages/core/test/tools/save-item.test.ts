@@ -1093,10 +1093,10 @@ it.effect("a field save_item does not have is turned away by name, in a list as 
     const goesInData = "A fact with no field of its own goes inside data.";
     for (const field of ["model", "appraisal", "value", "quantity"]) {
       expect(yield* saving({ name: "Dining chairs", [field]: 6 }), field).toEqual({
-        refused: `${field}: ${fields}, items. ${goesInData}`,
+        refused: `${field}: ${fields}, items, idempotency_key. ${goesInData}`,
       });
     }
-    // An entry of a list has every field but `items`.
+    // Neither the list nor its key belongs inside an entry.
     expect(
       yield* saving({ items: [{ name: "Dining chairs" }, { name: "Dining table", model: "Oak" }] }),
     ).toEqual({ refused: `items.1.model: ${fields}. ${goesInData}` });
