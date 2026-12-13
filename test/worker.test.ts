@@ -432,16 +432,16 @@ test(
 );
 
 test(
-  "a 1Password reference as a setting stops a deploy, and the Worker that was there stays",
+  "an unresolved 1Password reference stops Alchemy and leaves the Worker in place",
   Effect.gen(function* () {
-    // Run without `op run`, a reference reaches the deploy as it is written in .env.
+    // A direct Alchemy call bypasses the `vp run deploy` launcher.
     const secret = yield* Effect.flip(
       deployWith({ GOOGLE_CLIENT_SECRET: "op://Private/Attic/google-client-secret" }),
     );
     expect(String(secret)).toContain(
       "GOOGLE_CLIENT_SECRET is a 1Password reference, not its value",
     );
-    expect(String(secret)).toContain("op run --env-file .env -- vp run <command>");
+    expect(String(secret)).toContain("vp run deploy");
     const optional = yield* Effect.flip(deployWith({ ATTIC_TIMEZONE: "op://Private/Attic/tz" }));
     expect(String(optional)).toContain("ATTIC_TIMEZONE is a 1Password reference");
 
