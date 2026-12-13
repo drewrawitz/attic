@@ -397,6 +397,7 @@ test(
           },
           {
             name: "Testplate Ravioli",
+            menu: { description: "Pumpkin ravioli with sage butter" },
             ordered_by: [kit],
             tasted_by: ["I"],
             reviews: [{ family_member: "I", observations: "loved it" }],
@@ -432,7 +433,11 @@ test(
       expect(saved.created).toHaveLength(13);
       const record = saved.record as Fields;
       const visit = { type: "visit", id: record.id };
-      const [salmon, ravioli, calamari] = saved.orders as { id: string }[];
+      const [salmon, ravioli, calamari] = saved.orders as { id: string; dish_id: string }[];
+      expect(yield* call("get_record", { type: "dish", id: ravioli.dish_id })).toMatchObject({
+        description: "Pumpkin ravioli with sage butter",
+        price: null,
+      });
       const mine = { family_member_id: user, family_member: "Testplate Max" };
       expect(record.reviews).toMatchObject([{ ...mine, rating: 5, repeat: "no" }]);
       expect(record.orders).toEqual(
@@ -450,6 +455,7 @@ test(
           }),
           expect.objectContaining({
             id: ravioli.id,
+            price: null,
             tasted_by: [{ id: user, name: mine.family_member }],
             reviews: [
               expect.objectContaining({

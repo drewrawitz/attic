@@ -29,15 +29,15 @@ import { defineTool, noRecord, optional, ToolError } from "../tool.ts";
 import { Ids } from "../write.ts";
 import { readRecord } from "./get-record.ts";
 
-const DESCRIPTION = `Logs one meal in one undoable Change. Give a Restaurant id or its name and street address together. A new branch is created with its first Visit. No lookup or roster is required. Each call without a Visit id adds a meal, even on the same date.
-
-Save the recap first. If the User has originals, use the returned ids in request_upload_link with one files list for menu pages, plates and an optional Receipt. Each upload is a separate Change.
+const DESCRIPTION = `Logs a Visit in one undoable Change: when and where the meal happened, what each person tried and what they thought. Give a Restaurant id or its name and street address together. A new branch is created with its first Visit. No lookup or roster is required. Each call without a Visit id adds a meal, even on the same date.
 
 Give one Order per serving. For one shared plate put everyone who shared it in ordered_by. Put someone who only tried a bite in tasted_by instead. Use Family member ids or "I" for the User. Keep future ideas only in notes, for example "I want the ravioli next time because I liked the sauce. Kit wants the bisque."
 
-From a menu screenshot, copy the wording into menu.description and the base price into menu.price on the Order. These update this branch's Dish even for a past Visit. For the meal itself, use description for the wording then, price for the Receipt price including add-ons, and modifications for customizations. Give a detail in both places to save it on both records. With only a Receipt, send menu: {} because omitting menu lets today's Orders supply details for a new Dish.
-
 Put each person's reviews on the Order they tried, including a taste. Use top-level reviews only for explicit opinions of the whole Visit. Record any of rating, observations and repeat independently. Never average scores, infer a score or repeat intent, or turn a Review into a stated taste. The same Family member on the same Order or Visit updates just their Review. Omitted Reviews stay.
+
+Don't ask for prices or a Receipt. From a menu screenshot, use menu.description and, if clear, menu.price to update this branch's Dish. Use the Order's own description, modifications and price for the wording at the meal, customizations and amount paid including add-ons. Give a detail in both places to save it on both records. With only a Receipt, send menu: {} to keep those details off a new Dish.
+
+Save the recap first. For photos, menu pages or a Receipt the User wants to keep, pass the returned ids to request_upload_link in one files list. Each upload is a separate Change.
 
 To correct a Visit, give its id and the id of each Order to correct. A new name selects or creates the Dish at this branch. To correct only the wording, include the current Dish id in dish. Entries without ids add Orders. Omitted Orders stay. Leave out a field or send null to keep it. Use clear to empty a field. Returns the Change id, the Visit as get_record shows it and Order and Dish ids in input order.`;
 
@@ -165,7 +165,7 @@ const planOrders = Effect.fnUntraced(function* (
       const descriptions = new Set(sources.flatMap(({ description }) => description ?? []));
       if (explicit.length > 0 && (prices.size > 1 || descriptions.size > 1)) {
         return yield* new ToolError({
-          message: `Give one menu price and description for "${name}". Put differences between servings on the Orders.`,
+          message: `The menu details for "${name}" disagree. Omit uncertain fields and put differences between servings on the Orders.`,
         });
       }
       const [price] = prices;
