@@ -25,6 +25,7 @@ const answering = (result: unknown) => {
         executeStream: () => Stream.die("query only asks for the driver's own result"),
       }),
       compiler: Statement.makeCompilerSqlite(),
+      driver: "d1",
       spanAttributes: [],
     }),
   ).pipe(Layer.provide(Reactivity.layer));
