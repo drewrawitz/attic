@@ -85,10 +85,17 @@ export class Write extends Context.Service<
   Write,
   {
     /**
-     * Runs the statements and records the Change. Returns the id of the Change. `undoes` is
-     * the id of the Change these steps reverse, when the write is an undo.
+     * Saves and undos claim the next Change row as it was before their reads.
+     * A keyed save claims its key in the same statement.
      */
-    readonly run: (steps: ReadonlyArray<Step>, undoes?: string) => Effect.Effect<string, SqlError>;
+    readonly run: (
+      steps: ReadonlyArray<Step>,
+      claim?: {
+        readonly nextRow: number;
+        readonly undoes?: string;
+        readonly retry?: { readonly key: string; readonly hash: string; readonly result: string };
+      },
+    ) => Effect.Effect<string, SqlError>;
   }
 >()("@attic/core/Write") {
   /** The write of one call of the tool with this name. */
@@ -102,7 +109,7 @@ export class Write extends Context.Service<
         let written = false;
 
         return Write.of({
-          run: Effect.fnUntraced(function* (steps, undoes) {
+          run: Effect.fnUntraced(function* (steps, claim) {
             // One call is one Change. Two writes would be two batches, and the first would
             // stand if the second failed.
             if (written) {
@@ -126,8 +133,14 @@ export class Write extends Context.Service<
                 ]);
               });
 
+            // A null rowid appends. Naming a row someone else took aborts the batch.
+            const retry = claim?.retry;
+            const append = sql`INSERT INTO changes
+                (rowid, id, tool, undoes, idempotency_key, request_hash, save_result)
+              VALUES (${claim?.nextRow ?? null}, ${change}, ${tool}, ${claim?.undoes ?? null},
+                      ${retry?.key ?? null}, ${retry?.hash ?? null}, ${retry?.result ?? null})`;
             yield* batch.run([
-              sql`INSERT INTO changes (id, tool, undoes) VALUES (${change}, ${tool}, ${undoes ?? null})`,
+              append,
               ...recorded("before"),
               ...new Set(steps.map(({ statement }) => statement)),
               ...recorded("after"),

@@ -1,11 +1,10 @@
 import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { dishesFor, dishFields, planDish } from "../dish.ts";
-import { runSave, SAVE_ANNOTATIONS } from "../save.ts";
-import { defineTool, noRecord, optional } from "../tool.ts";
-import { readRecord } from "./get-record.ts";
+import { defineSave } from "../save-tool.ts";
+import { noRecord, optional } from "../tool.ts";
 
-export const saveDish = defineTool({
+export const saveDish = defineSave({
   name: "save_dish",
   description: `Saves a menu entry, including a drink or special. Use search to find the existing Restaurant by name and street address. Give its id and the Dish name to create or update a Dish there, ignoring case. Give a Dish id to correct its name. A Dish cannot change branches.
 
@@ -18,8 +17,7 @@ Copy only legible menu wording and known prices. Do not create a Dish just becau
     ),
     ...dishFields.fields,
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({ restaurant, ...given }) =>
+  plan: ({ restaurant, ...given }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       if (restaurant !== undefined && given.id === undefined) {
@@ -32,7 +30,6 @@ Copy only legible menu wording and known prices. Do not create a Dish just becau
         given.name === undefined ? [] : [given.name],
       );
       const dish = yield* planDish(menu, given);
-      const reply = yield* runSave([dish]);
-      return { ...reply, record: yield* readRecord("dish", dish.id) };
+      return { steps: [dish], show: { type: "dish", id: dish.id } };
     }),
 });

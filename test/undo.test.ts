@@ -173,6 +173,26 @@ test(
   ),
 );
 
+test(
+  "two clients undoing the same edit get one undo on D1, and both learn its id",
+  asClient((call) =>
+    Effect.gen(function* () {
+      yield* call("save_vendor", { name: LATCH, role: "retailer" });
+      const edit = yield* call("save_vendor", { name: LATCH, role: "repair shop" });
+      const undo = call("undo", { change_id: edit.change_id });
+      const replies = yield* Effect.all([undo, undo], { concurrency: 2 });
+      const [winner] = replies.filter((reply) => !reply.refused);
+      expect(winner?.change_id).toMatch(ULID);
+      expect(replies.find((reply) => reply.refused)?.refused).toContain(winner.change_id);
+
+      const history = yield* call("query", {
+        sql: `SELECT id FROM changes WHERE undoes = '${String(edit.change_id)}'`,
+      });
+      expect(history.rows).toEqual([{ id: winner.change_id }]);
+    }),
+  ),
+);
+
 // Each of the three things an undo does to a record is a statement of its own kind on D1: a
 // row is restored by an UPDATE that reads the Change, and put back by an INSERT that does.
 test(

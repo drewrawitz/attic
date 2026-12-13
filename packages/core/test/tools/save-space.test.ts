@@ -437,7 +437,7 @@ it.effect("a field save_space does not have is turned away by name, and nothing 
     const before = yield* counting;
 
     const fields =
-      "There is no field with this name. The fields are: id, name, property, family_members, data. A fact with no field of its own goes inside data.";
+      "There is no field with this name. The fields are: id, name, property, family_members, data, idempotency_key. A fact with no field of its own goes inside data.";
     for (const [field, value] of [
       ["sqft", 240],
       ["note", "Repainted in the spring."],

@@ -13,7 +13,7 @@ import { saveQuote } from "../../src/tools/save-quote.ts";
 import { saveSpace } from "../../src/tools/save-space.ts";
 import { saveVendor } from "../../src/tools/save-vendor.ts";
 import { undo } from "../../src/tools/undo.ts";
-import { Ids } from "../../src/write.ts";
+import { AtomicBatch, Ids } from "../../src/write.ts";
 import { answer, call, callAsClient, readingLog, todayIs, UNEXPECTED } from "../call.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
@@ -263,6 +263,48 @@ it.effect("a Change id that is not there is an error that names it", () =>
       { id: "id-0002", tool: "save_property" },
     ]);
   }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect(
+  "a save between undo's checks and its batch keeps the newer edit and leaves no undo",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const batch = yield* AtomicBatch;
+      const save = (role: string) => calling(saveVendor)({ name: "Stride Sports", role });
+      yield* save("original");
+      const edit = yield* save("second");
+      const reverse = undoing(edit.change_id as string);
+
+      // Let another client finish its save at the last possible moment before the batch.
+      const latest = save("latest").pipe(
+        Effect.provideService(Ids, { next: Effect.succeed("earlier-id") }),
+        Effect.provideService(AtomicBatch, batch),
+      );
+      const result = yield* reverse.pipe(
+        Effect.provideService(AtomicBatch, {
+          run: (statements) => Effect.andThen(latest, batch.run(statements)),
+        }),
+      );
+
+      expect(yield* sql`SELECT role FROM vendors`).toEqual([{ role: "latest" }]);
+      expect(yield* sql`SELECT count(*) AS changes FROM changes`).toEqual([{ changes: 3 }]);
+      expect(result.refused).toContain("Nothing was undone");
+      expect(result.refused).toContain("earlier-id");
+
+      // Even a clock step backwards and ids in reverse order cannot reorder commits.
+      yield* sql`UPDATE changes SET created_at = '2000-01-01T00:00:00.000Z' WHERE id = 'earlier-id'`;
+      expect((yield* reverse).refused).toContain("Undo the later Changes first");
+      const vendor = yield* getting("vendor", "id-0001");
+      expect(vendor.changes).toMatchObject([
+        { id: "earlier-id" },
+        { id: edit.change_id },
+        { id: "id-0002" },
+      ]);
+      expect((yield* undoing("earlier-id")).refused).toBeUndefined();
+      expect((yield* reverse).refused).toBeUndefined();
+      expect(yield* sql`SELECT role FROM vendors`).toEqual([{ role: "original" }]);
+    }).pipe(Effect.provide(TestDatabase)),
 );
 
 // How a refusal writes the time of a Change: a full UTC timestamp.

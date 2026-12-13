@@ -2,16 +2,9 @@ import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { categoryAmong, closestTo, everyCategory, isUnder } from "../category.ts";
 import { formatRow } from "../output.ts";
-import {
-  columnsToSet,
-  dataPatch,
-  insertRow,
-  nameText,
-  runSave,
-  SAVE_ANNOTATIONS,
-  updateRow,
-} from "../save.ts";
-import { defineTool, optional, ToolError } from "../tool.ts";
+import { columnsToSet, dataPatch, insertRow, nameText, updateRow } from "../save.ts";
+import { defineSave } from "../save-tool.ts";
+import { noRecord, optional, ToolError } from "../tool.ts";
 
 const DESCRIPTION = `Creates or updates a Category: a named group of Items, from one shared list that nests, such as power-tools under tools. Every Item has one primary Category and may have extra ones. A Category must exist before an Item is filed under it, and this is the only tool that makes one. Reuse the list before adding to it: call get_schema to see it. That is what keeps fitness from splitting into fitness, gym, and exercise.
 
@@ -43,7 +36,7 @@ interface Row {
   readonly data: string;
 }
 
-export const saveCategory = defineTool({
+export const saveCategory = defineSave({
   name: "save_category",
   description: DESCRIPTION,
   input: Schema.Struct({
@@ -82,8 +75,7 @@ export const saveCategory = defineTool({
       }),
     ),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({ id, data, clear, ...given }) =>
+  plan: ({ id, data, clear, ...given }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const { parent, ...others } = yield* columnsToSet(given, clear);
@@ -116,14 +108,16 @@ export const saveCategory = defineTool({
         existing === undefined
           ? insertRow(sql, category, columns, data)
           : updateRow(sql, category, columns, data);
-      const reply = yield* runSave([step]);
-
       // A Category is not a type get_record takes, so the reply shows it as it was stored.
-      const [row] = yield* sql<Row>`
-        SELECT category.id, category.name, category.parent_id, parent.name AS parent, category.data
-          FROM categories AS category
-          LEFT JOIN categories AS parent ON parent.id = category.parent_id
-         WHERE category.id = ${id}`;
-      return { ...reply, record: formatRow({ type: "category", ...row }) };
+      const read = Effect.gen(function* () {
+        const [row] = yield* sql<Row>`
+          SELECT category.id, category.name, category.parent_id, parent.name AS parent, category.data
+            FROM categories AS category
+            LEFT JOIN categories AS parent ON parent.id = category.parent_id
+           WHERE category.id = ${id}`;
+        if (!row) return yield* noRecord("category", id);
+        return formatRow({ type: "category", ...row });
+      });
+      return { steps: [step], show: { ...category, read } };
     }),
 });

@@ -2,10 +2,10 @@ import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { familyLinksFor, familyMemberIds } from "../family-member.ts";
 import { propertyFor, refuseAnotherProperty } from "../property.ts";
-import { dataPatch, nameText, runSave, SAVE_ANNOTATIONS, updateRow } from "../save.ts";
+import { dataPatch, nameText, updateRow } from "../save.ts";
+import { defineSave } from "../save-tool.ts";
 import { spaceOrNew } from "../space.ts";
-import { defineTool, optional, ToolError } from "../tool.ts";
-import { readRecord } from "./get-record.ts";
+import { optional, ToolError } from "../tool.ts";
 
 const NO_NAME = "Give a name to create a Space, or the id of the Space to update.";
 
@@ -28,7 +28,7 @@ interface Existing {
   readonly taken: string | null;
 }
 
-export const saveSpace = defineTool({
+export const saveSpace = defineSave({
   name: "save_space",
   description: DESCRIPTION,
   input: Schema.Struct({
@@ -55,8 +55,7 @@ export const saveSpace = defineTool({
       ),
     ),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({ id, name, property: given, family_members, data }) =>
+  plan: ({ id, name, property: given, family_members, data }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
@@ -99,6 +98,6 @@ export const saveSpace = defineTool({
       const step = yield* id === undefined ? byName : byId(id);
       const familyLinks = yield* familyLinksFor(family_members ?? []);
       const links = yield* familyLinks(step, "family_members", family_members);
-      return { ...(yield* runSave([step, ...links])), record: yield* readRecord("space", step.id) };
+      return { steps: [step, ...links], show: { type: "space", id: step.id } };
     }),
 });

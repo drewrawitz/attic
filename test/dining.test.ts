@@ -33,6 +33,40 @@ const name = "Testplate Cafe";
 const north = { name, address: "Test block North" };
 const south = { name, address: "Test block South" };
 
+test(
+  "two concurrent retries through MCP share one meal, one Order and one Change on D1",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const recap = {
+        restaurant: north,
+        notes: "Testplate lunch",
+        orders: [{ name: "Testplate Soup" }],
+        idempotency_key: "testplate-lunch",
+      };
+      const log = call("log_visit", recap);
+      const replies = yield* Effect.all([log, log], { concurrency: 2 });
+      const first = replies.find((reply) => !reply.replayed)!;
+      expect(first.record).toMatchObject({ orders: [{ name: "Testplate Soup" }] });
+      expect(replies.find((reply) => reply.replayed)).toMatchObject({
+        change_id: first.change_id,
+        created: first.created,
+        orders: first.orders,
+      });
+      const { id, restaurant_id } = first.record as Fields;
+      expect(yield* call("get_record", { type: "restaurant", id: restaurant_id })).toMatchObject({
+        visits: [{ id }],
+      });
+      expect(yield* call("get_record", { type: "visit", id })).toMatchObject({
+        changes: [{ id: first.change_id }],
+        orders: [{ name: "Testplate Soup" }],
+      });
+      expect((yield* call("log_visit", { ...recap, kind: "takeout" })).refused).toContain(
+        "idempotency_key",
+      );
+    }),
+  ),
+);
+
 for (const withProperty of [false, true]) {
   test(
     `a location is independent of a Vendor on D1 ${withProperty ? "with a Current property" : "without any Property"}`,

@@ -17,7 +17,7 @@ Attic has no app. Your own AI clients connect to a remote MCP server on Cloudfla
 - `apps/server` is the Worker. It answers requests and runs the [nightly file sweep](#nightly-file-sweep).
 - `packages/core` is the domain logic, written with Effect. Nothing in it is specific to Workers, so its tests run in Node.
   Every tool is declared there with `defineTool`, one file each in `src/tools/`, and listed in `src/index.ts`. The Worker registers whatever is on that list. A prompt, which `src/prompt.ts` describes, is a fixed text for a client to follow. `src/index.ts` has a list of those too, and the Worker registers it the same way.
-  A tool that writes does its reads, builds its statements, and hands them to `Write` in `src/write.ts`. That runs them as one atomic batch, together with the Change that records them. `src/records.ts` is the one place that says what a record of each type is and what it points at. A Change's snapshots are built from it, and `undo` works from it. `src/save.ts` holds the rules every save tool follows.
+  A tool that writes does its reads, builds its statements, and hands them to `Write` in `src/write.ts`. That runs them as one atomic batch, together with the Change that records them. `src/records.ts` is the one place that says what a record of each type is and what it points at. A Change's snapshots are built from it, and `undo` works from it. `src/save.ts` holds the rules every save tool follows. `defineSave` in `src/save-tool.ts` handles retries and reads back the saved record.
   The rules about what a save names are each in one place too. `src/property.ts` works out the Current property, with today's date in the configured timezone. `src/space.ts` and `src/vendor.ts` find a Space or a Vendor by its name, or create it on first use. `src/category.ts` finds a Category, or lists the closest matches. `src/project.ts` finds a Project by its id. `src/note.ts` writes the optional Note of a save. `src/money.ts` takes an amount in dollars, stores it as cents, and writes one out in the configured currency.
 - `alchemy.run.ts` declares the Cloudflare resources: the Worker and its Cron Trigger, the D1 database, the R2 bucket, and the KV namespace.
 - `migrations/` is the database schema. It is applied on every deploy, and to the local database on every start.
@@ -27,6 +27,14 @@ Attic has no app. Your own AI clients connect to a remote MCP server on Cloudfla
 - `run.ts` starts deploys and manual backups through the [1Password CLI](#keeping-secrets-in-1password) when needed. `one-password.ts` checks for references that are still unresolved.
 - `docs/adr/` records decisions and the reasons behind them.
 - `GLOSSARY.md` is the vocabulary used in code and docs.
+
+## Retrying a save
+
+Every `save_*` tool, `add_note`, `log_work` and `log_visit` takes an optional `idempotency_key`. Have the client generate a fresh key before the first attempt, for example with `crypto.randomUUID()`. Send one key for the whole call, even for a list. Use up to 128 characters and keep personal details out of it. Without a key, repeating the call can save twice.
+
+If the reply gets lost, retry the same tool with the same key and input. A reply with `replayed: true` gives the original Change and record ids, even if someone has since edited or undone that Change. Use `get_record` for current details, the Project for a Quote, or `get_schema` for a Category. A different tool or input with a used key is refused. Give a second meal its own key even if the order was identical.
+
+If another Change lands while Attic plans your save, Attic can refuse the save even when the Change affects an unrelated record. This applies with or without a key. Check the latest records before trying again. If you still need the same save, reuse its original input and key.
 
 ## Development
 

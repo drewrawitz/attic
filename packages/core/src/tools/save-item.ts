@@ -19,16 +19,14 @@ import {
   planEvery,
   refuseGivenAndCleared,
   replaceLinks,
-  runSave,
-  SAVE_ANNOTATIONS,
   updateRow,
   valueOrCleared,
 } from "../save.ts";
+import { defineSave } from "../save-tool.ts";
 import { spaceOrNewOnce } from "../space.ts";
-import { defineTool, noRecord, optional, ToolError } from "../tool.ts";
+import { noRecord, optional, ToolError } from "../tool.ts";
 import { vendorOrNewOnce } from "../vendor.ts";
 import { Ids } from "../write.ts";
-import { readRecord } from "./get-record.ts";
 
 // What a call's list is called, and what its entries are.
 const LIST_WORDS = { field: "items", singular: "Item", plural: "Items" };
@@ -372,12 +370,11 @@ const stepsFor = Effect.fnUntraced(function* (
   };
 });
 
-export const saveItem = defineTool({
+export const saveItem = defineSave({
   name: "save_item",
   description: DESCRIPTION,
   input: Schema.Struct({ ...FIELDS, items: optional(listOf(Entry, LIST_WORDS)) }),
-  annotations: SAVE_ANNOTATIONS,
-  run: ({ items, ...one }) =>
+  plan: ({ items, ...one }) =>
     Effect.gen(function* () {
       const entries = yield* entriesOf(LIST_WORDS, one, items);
       const shared = yield* sharedByEntries(entries.all);
@@ -387,11 +384,9 @@ export const saveItem = defineTool({
       const saves = yield* planEvery(entries, (entry) =>
         stepsFor(entry, entry.id === undefined ? undefined : existing.get(entry.id), shared),
       );
-      const reply = yield* runSave(saves.flatMap(({ steps }) => steps));
-      // A call that saves one Item also returns it as get_record does.
-      const [only, ...others] = saves;
-      return only === undefined || others.length > 0
-        ? reply
-        : { ...reply, record: yield* readRecord("item", only.id) };
+      return {
+        steps: saves.flatMap(({ steps }) => steps),
+        show: saves.length === 1 ? { type: "item", id: saves[0]!.id } : undefined,
+      };
     }),
 });

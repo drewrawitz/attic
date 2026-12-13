@@ -400,7 +400,7 @@ it.effect("a field save_project does not have is turned away by name", () =>
     // A Project has no cost of its own: its total is the Costs of its Work.
     expect(yield* saving({ title: "Back fence", cost: 4200 })).toEqual({
       refused:
-        "cost: There is no field with this name. The fields are: id, title, property, status, start_on, end_on, spaces, data, note, clear. A fact with no field of its own goes inside data.",
+        "cost: There is no field with this name. The fields are: id, title, property, status, start_on, end_on, spaces, data, note, clear, idempotency_key. A fact with no field of its own goes inside data.",
     });
     expect((yield* saving({ id: LIGHTING, clear: ["title"] })).refused).toContain("clear");
     expect((yield* saving({ id: LIGHTING, status: "planned" })).refused).toContain("status");

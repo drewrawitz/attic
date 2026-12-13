@@ -104,6 +104,7 @@ test(
           type: "object",
           properties: {
             ...fields,
+            idempotency_key: optional({ type: "string", maxLength: 128 }),
             // An entry of a list has the fields of one Item, and takes no key but those.
             items: optional({
               type: "array",

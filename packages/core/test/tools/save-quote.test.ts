@@ -313,7 +313,7 @@ it.effect("a Quote takes no Note, and a field it does not have is turned away by
       yield* saving({ project: LIGHTING, vendor: "Lumen Yard", note: "Valid for 30 days." }),
     ).toEqual({
       refused:
-        "note: There is no field with this name. The fields are: id, project, vendor, amount, quoted_on, data, clear. A fact with no field of its own goes inside data.",
+        "note: There is no field with this name. The fields are: id, project, vendor, amount, quoted_on, data, clear, idempotency_key. A fact with no field of its own goes inside data.",
     });
     expect((yield* saving({ id: GLOW, clear: ["vendor"] })).refused).toContain("clear");
     expect(yield* counting).toEqual(before);
@@ -385,9 +385,10 @@ it.effect("a Project lists the Changes that touched only one of its Quotes", () 
       after: { project_id: "project-patio" },
     };
     expect((yield* getting("project", "project-patio")).changes).toMatchObject([moved]);
+    // The move was appended after the Project edit, even though that edit is dated 2999.
     expect((yield* getting("project", LIGHTING)).changes).toMatchObject([
-      { id: "id-9999" },
       moved,
+      { id: "id-9999" },
       { id: "id-0004" },
       revised,
     ]);
@@ -400,9 +401,9 @@ it.effect("a Project lists the Changes that touched only one of its Quotes", () 
         FROM quotes WHERE id = ${BRIGHTSIDE}`;
     yield* sql`DELETE FROM quotes WHERE id = ${BRIGHTSIDE}`;
     expect((yield* getting("project", LIGHTING)).changes).toMatchObject([
-      { id: "id-9999" },
       { id: "id-0006", tool: "delete_record", quote_id: BRIGHTSIDE, after: null },
       moved,
+      { id: "id-9999" },
       { id: "id-0004" },
       revised,
     ]);

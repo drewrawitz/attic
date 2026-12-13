@@ -12,15 +12,13 @@ import {
   noteText,
   refuseGivenAndCleared,
   replaceLinks,
-  runSave,
-  SAVE_ANNOTATIONS,
   updateRow,
   valueOrCleared,
 } from "../save.ts";
+import { defineSave } from "../save-tool.ts";
 import { spaceOrNewOnce } from "../space.ts";
-import { defineTool, optional, ToolError } from "../tool.ts";
+import { optional, ToolError } from "../tool.ts";
 import { Ids } from "../write.ts";
-import { readRecord } from "./get-record.ts";
 
 const NO_TITLE = "Give a title to create a Project, or the id of the Project to update.";
 
@@ -49,7 +47,7 @@ const OPEN: ProjectStatus = "open";
 // Spaces are a set, and a set is emptied with an empty list.
 const CLEARABLE = ["start_on", "end_on"] as const;
 
-export const saveProject = defineTool({
+export const saveProject = defineSave({
   name: "save_project",
   description: DESCRIPTION,
   input: Schema.Struct({
@@ -96,8 +94,7 @@ export const saveProject = defineTool({
       }),
     ),
   }),
-  annotations: SAVE_ANNOTATIONS,
-  run: (given) =>
+  plan: (given) =>
     Effect.gen(function* () {
       const { id, title, status, data, note, clear = [] } = given;
       const sql = yield* SqlClient.SqlClient;
@@ -161,6 +158,6 @@ export const saveProject = defineTool({
         // A Note on a record takes that record's Property.
         ...(yield* noteOn(note, property.id, project)),
       ];
-      return { ...(yield* runSave(steps)), record: yield* readRecord("project", project.id) };
+      return { steps, show: project };
     }),
 });

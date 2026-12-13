@@ -3,7 +3,7 @@ import type { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import { distinctRecords, SHAPES, type Listed, type RecordShape } from "./records.ts";
 import { ToolError, type ToolAnnotations } from "./tool.ts";
-import { Write, type Step } from "./write.ts";
+import type { Step } from "./write.ts";
 
 // The rules every tool that saves a record follows.
 
@@ -262,22 +262,15 @@ export const replaceLinks = (
   );
 };
 
-/**
- * Runs the steps of a save as the one write of its call. Returns what every save sends back:
- * the id of its Change, and every record it created or updated, by type, id, and name. A
- * record that took several steps is listed once. A call that saves one record adds that
- * record to this, as get_record returns it.
- */
-export const runSave = Effect.fnUntraced(function* (steps: ReadonlyArray<SaveStep>) {
-  const write = yield* Write;
-  const change = yield* write.run(steps);
+/** Every record a save writes, listed once even when it took several steps. */
+export const savedRecords = (steps: ReadonlyArray<SaveStep>) => {
   const records = distinctRecords(steps);
   const those = (created: boolean) =>
     records
       .filter((step) => step.created === created)
       .map(({ type, id, name }) => ({ type, id, name }));
-  return { change_id: change, created: those(true), updated: those(false) };
-});
+  return { created: those(true), updated: those(false) };
+};
 
 // A tool that saves one record can take a list of them, saved all or nothing as one Change.
 
@@ -303,7 +296,7 @@ export const listOf = <EntrySchema extends Schema.Constraint>(
 ) =>
   Schema.Array(entry)
     .annotate({
-      description: `A list of up to ${MOST_IN_ONE_CALL} ${plural} to save in one call, all or nothing. Each entry has the fields of one ${singular}. Leave every other field out when this is given.`,
+      description: `A list of up to ${MOST_IN_ONE_CALL} ${plural} to save in one call, all or nothing. Each entry has the fields of one ${singular}. Give those fields only inside the list.`,
     })
     .check(
       Schema.isMinLength(1, { message: `Expected at least one ${singular} in the list.` }),

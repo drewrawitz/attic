@@ -8,7 +8,7 @@ import { logVisit } from "../../src/tools/log-visit.ts";
 import { saveDish } from "../../src/tools/save-dish.ts";
 import { search } from "../../src/tools/search.ts";
 import { undo } from "../../src/tools/undo.ts";
-import { answer, callAsClient, todayIs } from "../call.ts";
+import { answer, callAsClient, readingLog, todayIs, UNEXPECTED } from "../call.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
 const log = (input: unknown) => callAsClient(logVisit, input).pipe(Effect.map(answer));
@@ -231,6 +231,55 @@ it.effect(
       }
       expect((yield* reverse(saved.change_id)).taken_out).toHaveLength(6);
     }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect(
+  "a failed read after saving a meal sends the ids to get it without logging it again",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // Only the read of the whole Visit needs Family members for a meal with nobody named.
+      yield* sql`CREATE TEMP VIEW family_members AS SELECT * FROM unavailable_roster`;
+      const { result, logged } = yield* readingLog(log({ restaurant, orders: [plate] }));
+      yield* sql`DROP VIEW temp.family_members`;
+
+      expect(yield* sql`SELECT id FROM changes`).toEqual([{ id: "id-0005" }]);
+      expect(result).toMatchObject({
+        change_id: "id-0005",
+        visit_id: "id-0002",
+        created: [
+          { type: "restaurant", id: "id-0001" },
+          { type: "visit", id: "id-0002" },
+          { type: "dish", id: "id-0003" },
+          { type: "order", id: "id-0004" },
+        ],
+        updated: [],
+        orders: [{ id: "id-0004", dish_id: "id-0003" }],
+      });
+      expect(result).not.toHaveProperty("record");
+      expect(result.note).toMatch(/saved.*Do not repeat log_visit.*get_record/);
+      expect(JSON.stringify(result)).not.toContain("unavailable_roster");
+      expect(logged).toEqual([expect.stringContaining("unavailable_roster")]);
+
+      expect(yield* get("visit", result.visit_id as string)).toMatchObject({
+        orders: [{ ...plate, id: "id-0004" }],
+        changes: [{ id: result.change_id }],
+      });
+      expect(yield* sql`SELECT id FROM visits`).toEqual([{ id: result.visit_id }]);
+      expect((yield* reverse(result.change_id)).taken_out).toHaveLength(4);
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("a rejected Order fails the save and leaves no Visit or Change", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TRIGGER refuse_order BEFORE INSERT ON orders
+      BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`;
+    const { result } = yield* readingLog(log({ restaurant, orders: [plate] }));
+    expect(result).toEqual({ refused: UNEXPECTED.text });
+    expect(yield* sql`SELECT id FROM visits`).toEqual([]);
+    expect(yield* sql`SELECT id FROM changes`).toEqual([]);
+  }).pipe(Effect.provide(TestDatabase)),
 );
 
 it.effect("one recap keeps the shared plate, two servings, a taste and future ideas distinct", () =>

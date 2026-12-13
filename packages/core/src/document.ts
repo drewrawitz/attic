@@ -1,11 +1,11 @@
 import { Clock, Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { distinctRecords, nameInTable, recordKey, SHAPES, term, type Listed } from "./records.ts";
-import { insertRow, runSave, updatedNow, type SaveStep } from "./save.ts";
+import { insertRow, updatedNow, type SaveStep } from "./save.ts";
 import { LINK_RAN_OUT } from "./signed-address.ts";
 import { ToolError } from "./tool.ts";
 import { vendorOrNew } from "./vendor.ts";
-import { Ids } from "./write.ts";
+import { Ids, Write } from "./write.ts";
 
 // A Document goes into Attic through a link the User opens (ADR 0008). `request_upload_link`
 // keeps what the model read from the file, and the Document is made when the file arrives.
@@ -281,6 +281,7 @@ export const documentFrom = Effect.fnUntraced(function* (
   store: (key: string) => Effect.Effect<void, ToolError>,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const write = yield* Write;
   const link = yield* uploadRequest(requestId);
   if (link === undefined) return yield* new ToolError({ message: UPLOAD_LINK_RAN_OUT });
   const request =
@@ -359,8 +360,8 @@ export const documentFrom = Effect.fnUntraced(function* (
         had.id,
       ]),
     ].map((statement) => ({ ...document, created: false, statement }));
-    const saved = yield* runSave([...(vendor?.steps ?? []), ...steps]);
-    return { document_id: had.id, change_id: saved.change_id };
+    const change_id = yield* write.run([...(vendor?.steps ?? []), ...steps]);
+    return { document_id: had.id, change_id };
   }
 
   // A key starts with a ULID, so keys sort by when they were written. The Document's own id
@@ -389,8 +390,8 @@ export const documentFrom = Effect.fnUntraced(function* (
     records.length === 0
       ? []
       : [{ ...row, statement: sql.unsafe(ATTACHING, [id, JSON.stringify(records)]) }];
-  const saved = yield* runSave([...(vendor?.steps ?? []), row, ...attaching]);
-  return { document_id: id, change_id: saved.change_id };
+  const change_id = yield* write.run([...(vendor?.steps ?? []), row, ...attaching]);
+  return { document_id: id, change_id };
 });
 
 /** A file in the bucket, as a list of the bucket gives it: its key, its size, and when R2 got it. */
@@ -406,10 +407,11 @@ export interface ListedFile {
 // can touch a Document while it is out, so the latest is the one that took it out.
 const NO_DOCUMENT_HAS = `
   SELECT listed.value AS key,
-         (SELECT max(change.created_at)
+         (SELECT change.created_at
             FROM change_records AS touched
             JOIN changes AS change ON change.id = touched.change_id
-           WHERE touched.entity_type = 'document' AND touched.entity_id = listed.value)
+           WHERE touched.entity_type = 'document' AND touched.entity_id = listed.value
+           ORDER BY change.rowid DESC LIMIT 1)
            AS last_change
     FROM json_each(?) AS listed
    WHERE listed.value NOT IN (SELECT r2_key FROM ${SHAPES.document.table})

@@ -279,7 +279,7 @@ it.effect("a field save_property does not have is turned away by name, and nothi
     const { refused } = yield* saving({ name: "Maple Street house", sqft: 240, note: "x" });
 
     const fields =
-      "There is no field with this name. The fields are: id, name, tenure, address, start_on, end_on, data, clear. A fact with no field of its own goes inside data.";
+      "There is no field with this name. The fields are: id, name, tenure, address, start_on, end_on, data, clear, idempotency_key. A fact with no field of its own goes inside data.";
     expect(refused).toBe(`sqft: ${fields}, note: ${fields}`);
     expect(yield* counting).toEqual({ properties: 0, changes: 0, change_records: 0 });
 
