@@ -125,6 +125,56 @@ it.effect("two callers that both saw an unused key get the same Order ids", () =
   }).pipe(Effect.provide(TestDatabase)),
 );
 
+it.effect("an undo before a correction's batch invalidates the plan and leaves the key free", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const batch = yield* AtomicBatch;
+    const member = yield* call("save_family_member", { name: "Kit" });
+    const first = yield* call("log_visit", meal);
+    const id = (first.record as { id: string }).id;
+    const [soup, tea] = first.orders as { id: string; dish_id: string }[];
+    const edit = yield* call("log_visit", {
+      id,
+      orders: [
+        {
+          id: soup.id,
+          name: "Tea",
+          dish: tea.dish_id,
+          reviews: [{ family_member: (member.record as { id: string }).id, rating: 3 }],
+        },
+      ],
+    });
+    expect(edit.refused).toBeUndefined();
+    const [review] = yield* sql`SELECT id FROM reviews`;
+    const correct = (fields: object, change_id: unknown) =>
+      call("log_visit", { id, ...fields }).pipe(
+        Effect.provideService(AtomicBatch, {
+          run: (statements) =>
+            Effect.andThen(
+              call("undo", { change_id }).pipe(Effect.provideService(AtomicBatch, batch)),
+              batch.run(statements),
+            ),
+        }),
+      );
+    const correction = yield* correct(
+      {
+        orders: [{ id: soup.id, reviews: [{ id: review!.id, rating: 4 }] }],
+        idempotency_key: "rating",
+      },
+      edit.change_id,
+    );
+    expect(yield* sql`SELECT name, dish_id FROM orders WHERE id = ${soup.id}`).toEqual([
+      { name: "Soup", dish_id: soup.dish_id },
+    ]);
+    expect(yield* sql`SELECT id FROM reviews`).toEqual([]);
+    expect(correction.refused).toContain("Try again");
+    expect(yield* sql`SELECT id FROM changes WHERE idempotency_key = 'rating'`).toEqual([]);
+    expect((yield* correct({ notes: "Too hot" }, first.change_id)).refused).toContain("Try again");
+    expect(yield* sql`SELECT id FROM visits`).toEqual([]);
+    expect(yield* sql`SELECT count(*) AS n FROM changes`).toEqual([{ n: 5 }]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
 it.effect("a failed batch leaves its key free, a failed read after a save does not", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

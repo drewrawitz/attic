@@ -85,14 +85,16 @@ export class Write extends Context.Service<
   Write,
   {
     /**
-     * Runs the statements and records the Change. An undo must claim the next row of the
-     * Change log as it was when the checks began. A keyed save claims its key here too.
+     * Saves and undos claim the next Change row as it was before their reads.
+     * A keyed save claims its key in the same statement.
      */
     readonly run: (
       steps: ReadonlyArray<Step>,
-      claim?:
-        | { readonly id: string; readonly nextRow: number }
-        | { readonly key: string; readonly hash: string; readonly result: string },
+      claim?: {
+        readonly nextRow: number;
+        readonly undoes?: string;
+        readonly retry?: { readonly key: string; readonly hash: string; readonly result: string };
+      },
     ) => Effect.Effect<string, SqlError>;
   }
 >()("@attic/core/Write") {
@@ -131,14 +133,12 @@ export class Write extends Context.Service<
                 ]);
               });
 
-            // With a null rowid SQLite appends. An undo names the row instead, so any
-            // intervening append makes this INSERT fail and stops the whole batch.
-            const append =
-              claim && "key" in claim
-                ? sql`INSERT INTO changes (id, tool, idempotency_key, request_hash, save_result)
-                    VALUES (${change}, ${tool}, ${claim.key}, ${claim.hash}, ${claim.result})`
-                : sql`INSERT INTO changes (rowid, id, tool, undoes)
-                    VALUES (${claim?.nextRow ?? null}, ${change}, ${tool}, ${claim?.id ?? null})`;
+            // A null rowid appends. Naming a row someone else took aborts the batch.
+            const retry = claim?.retry;
+            const append = sql`INSERT INTO changes
+                (rowid, id, tool, undoes, idempotency_key, request_hash, save_result)
+              VALUES (${claim?.nextRow ?? null}, ${change}, ${tool}, ${claim?.undoes ?? null},
+                      ${retry?.key ?? null}, ${retry?.hash ?? null}, ${retry?.result ?? null})`;
             yield* batch.run([
               append,
               ...recorded("before"),

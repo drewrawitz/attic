@@ -230,7 +230,7 @@ interface Later {
 }
 
 // Every such Change, newest first, in the order get_record lists a record's Changes.
-// Two writes can share a millisecond. Their ids were made before the batches ran.
+// Clocks can move backwards and ids are generated before the batches run.
 const LATER = `
   SELECT DISTINCT later.id, later.tool, later.created_at, later.undoes
     FROM change_records AS mine
@@ -238,8 +238,8 @@ const LATER = `
       ON theirs.entity_type = mine.entity_type AND theirs.entity_id = mine.entity_id
     JOIN changes AS later ON later.id = theirs.change_id
    WHERE mine.change_id = to_undo.id
-     AND (later.created_at, later.rowid) > (to_undo.created_at, to_undo.rowid)
-   ORDER BY later.created_at DESC, later.rowid DESC`;
+     AND later.rowid > to_undo.rowid
+   ORDER BY later.rowid DESC`;
 
 // What an undo reads of the Change `?1` first, in one statement: one row, or none when there
 // is no such Change. Read the next free row in the same snapshot as the first conflict check.
@@ -396,15 +396,15 @@ const pointerReads = (way: WayOfPointing): PointerReads => {
      WHERE ${andThen(rows.onlyIf)} ${rows.target} IN ${ids(targetType, ["taken_out"])}
        AND record.id NOT IN ${ids(type, ANY_OUTCOME)}
      ORDER BY record.id`;
-  // An empty pointer is no pointer, and `NOT IN` alone would let one through. Ids sort by
-  // when they were made, so the greatest is the latest Change that took the record out.
+  // An empty pointer is no pointer, and `NOT IN` alone would let one through.
   const missing = `
     SELECT '${type}' AS type, touched.entity_id AS id, ${nameFromBefore(shape)} AS name,
            '${targetType}' AS target_type, ${snapshots.target} AS target,
-           (SELECT max(removed.change_id) FROM change_records AS removed
+           (SELECT removed.change_id FROM change_records AS removed
+              JOIN changes AS removal ON removal.id = removed.change_id
              WHERE removed.entity_type = '${targetType}'
                AND removed.entity_id = ${snapshots.target}
-               AND removed.after IS NULL) AS removed_by
+               AND removed.after IS NULL ORDER BY removal.rowid DESC LIMIT 1) AS removed_by
       FROM ${snapshots.from}
      WHERE ${matching(type, BROUGHT_BACK)} AND ${andThen(snapshots.onlyIf)}
            ${snapshots.target} IS NOT NULL
@@ -546,8 +546,6 @@ interface WayOfFollowing {
   readonly stranded: Read;
 }
 
-// Ids sort by when they were made, so the greatest is the latest Change that added a record,
-// or that gave one another value in the column.
 const WAYS_OF_FOLLOWING: ReadonlyArray<WayOfFollowing> = EACH_TYPE.flatMap(([type, shape]) => {
   const { table, attachedBy } = shape;
   const follows = attachedBy?.follows;
@@ -561,9 +559,10 @@ const WAYS_OF_FOLLOWING: ReadonlyArray<WayOfFollowing> = EACH_TYPE.flatMap(([typ
     const leftBehind = `
         SELECT '${type}' AS type, record.id, ${nameOfRow(shape, "record")} AS name,
                '${targetType}' AS target_type, touched.entity_id AS target,
-               (SELECT max(added.change_id) FROM change_records AS added
+               (SELECT added.change_id FROM change_records AS added
+                  JOIN changes AS addition ON addition.id = added.change_id
                  WHERE added.entity_type = '${type}' AND added.entity_id = record.id
-                   AND added.before IS NULL) AS added_by
+                   AND added.before IS NULL ORDER BY addition.rowid DESC LIMIT 1) AS added_by
           FROM change_records AS touched
           JOIN ${targetTable} AS now ON now.id = touched.entity_id
           JOIN ${table} AS record
@@ -576,11 +575,13 @@ const WAYS_OF_FOLLOWING: ReadonlyArray<WayOfFollowing> = EACH_TYPE.flatMap(([typ
         SELECT '${type}' AS type, touched.entity_id AS id, ${nameFromBefore(shape)} AS name,
                '${targetType}' AS target_type, now.id AS target,
                ${nameOfRow(targetShape, "now")} AS target_name,
-               (SELECT max(mover.change_id) FROM change_records AS mover
+               (SELECT mover.change_id FROM change_records AS mover
+                  JOIN changes AS movement ON movement.id = mover.change_id
                  WHERE mover.entity_type = '${targetType}' AND mover.entity_id = now.id
                    AND mover.before IS NOT NULL AND mover.after IS NOT NULL
                    AND json_extract(mover.before, '$.${follows}')
-                       IS NOT json_extract(mover.after, '$.${follows}')) AS target_moved_by
+                       IS NOT json_extract(mover.after, '$.${follows}')
+                 ORDER BY movement.rowid DESC LIMIT 1) AS target_moved_by
           FROM change_records AS touched
           JOIN ${targetTable} AS now ON now.id = ${before(idColumn)}
          WHERE ${matching(type, BROUGHT_BACK)}
@@ -914,7 +915,7 @@ export const undo = defineTool({
       );
       const write = yield* Write;
       const theUndo = yield* Effect.result(
-        write.run(steps, { id: toUndo, nextRow: change.next_row }),
+        write.run(steps, { undoes: toUndo, nextRow: change.next_row }),
       );
       if (Result.isFailure(theUndo)) {
         // D1 gives every batch failure the same error type. Check who took the row

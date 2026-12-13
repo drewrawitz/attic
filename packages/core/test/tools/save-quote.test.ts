@@ -385,9 +385,10 @@ it.effect("a Project lists the Changes that touched only one of its Quotes", () 
       after: { project_id: "project-patio" },
     };
     expect((yield* getting("project", "project-patio")).changes).toMatchObject([moved]);
+    // The move was appended after the Project edit, even though that edit is dated 2999.
     expect((yield* getting("project", LIGHTING)).changes).toMatchObject([
-      { id: "id-9999" },
       moved,
+      { id: "id-9999" },
       { id: "id-0004" },
       revised,
     ]);
@@ -400,9 +401,9 @@ it.effect("a Project lists the Changes that touched only one of its Quotes", () 
         FROM quotes WHERE id = ${BRIGHTSIDE}`;
     yield* sql`DELETE FROM quotes WHERE id = ${BRIGHTSIDE}`;
     expect((yield* getting("project", LIGHTING)).changes).toMatchObject([
-      { id: "id-9999" },
       { id: "id-0006", tool: "delete_record", quote_id: BRIGHTSIDE, after: null },
       moved,
+      { id: "id-9999" },
       { id: "id-0004" },
       revised,
     ]);

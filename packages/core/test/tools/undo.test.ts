@@ -292,9 +292,8 @@ it.effect(
       expect(result.refused).toContain("Nothing was undone");
       expect(result.refused).toContain("earlier-id");
 
-      // On retry the last two saves can have the same timestamp and ids in reverse order.
-      yield* sql`UPDATE changes SET created_at = (SELECT created_at FROM changes WHERE id = ${edit.change_id})
-                 WHERE id = 'earlier-id'`;
+      // Even a clock step backwards and ids in reverse order cannot reorder commits.
+      yield* sql`UPDATE changes SET created_at = '2000-01-01T00:00:00.000Z' WHERE id = 'earlier-id'`;
       expect((yield* reverse).refused).toContain("Undo the later Changes first");
       const vendor = yield* getting("vendor", "id-0001");
       expect(vendor.changes).toMatchObject([

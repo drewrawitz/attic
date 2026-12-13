@@ -407,10 +407,11 @@ export interface ListedFile {
 // can touch a Document while it is out, so the latest is the one that took it out.
 const NO_DOCUMENT_HAS = `
   SELECT listed.value AS key,
-         (SELECT max(change.created_at)
+         (SELECT change.created_at
             FROM change_records AS touched
             JOIN changes AS change ON change.id = touched.change_id
-           WHERE touched.entity_type = 'document' AND touched.entity_id = listed.value)
+           WHERE touched.entity_type = 'document' AND touched.entity_id = listed.value
+           ORDER BY change.rowid DESC LIMIT 1)
            AS last_change
     FROM json_each(?) AS listed
    WHERE listed.value NOT IN (SELECT r2_key FROM ${SHAPES.document.table})

@@ -78,19 +78,17 @@ interface Plan {
 const commit = Effect.fnUntraced(function* (
   name: string,
   { steps, show, orders }: Plan,
+  nextRow: number,
   retry?: { key: string; hash: string },
 ) {
   const write = yield* Write;
   const result = { ...savedRecords(steps), orders };
   // A Quote's Project need not be among the records written. Keep the lookup id too.
   const lookupId = show && { [`${show.type}_id`]: show.id };
-  const change_id = yield* write.run(
-    steps,
-    retry && {
-      ...retry,
-      result: JSON.stringify({ ...result, ...lookupId }),
-    },
-  );
+  const change_id = yield* write.run(steps, {
+    nextRow,
+    retry: retry && { ...retry, result: JSON.stringify({ ...result, ...lookupId }) },
+  });
   const saved = { change_id, ...result };
   if (!show) return saved;
   const { type, id } = show;
@@ -139,18 +137,34 @@ export const defineSave = <Fields extends Record<string, Schema.ConstraintDecode
           idempotency_key: key,
           ...fields
         }: { idempotency_key?: string; [name: string]: unknown } = given;
-        const save = plan(fields as Schema.Struct.Type<Fields>);
-        if (key === undefined) return yield* commit(name, yield* save);
-        const hash = yield* fingerprint(fields);
-        const prior = replay(name, key, hash);
+        const retry = key === undefined ? undefined : { key, hash: yield* fingerprint(fields) };
+        const prior = retry ? replay(name, retry.key, retry.hash) : Effect.succeed(undefined);
         const found = yield* prior;
         if (found) return found;
 
-        // Another call can win the key while this one is planning or submitting its batch.
+        const sql = yield* SqlClient.SqlClient;
+        const [log] = yield* sql<{
+          nextRow: number;
+        }>`SELECT coalesce(max(rowid), 0) + 1 AS nextRow FROM changes`;
+        const nextRow = log!.nextRow;
+        const save = plan(fields as Schema.Struct.Type<Fields>);
         const attempt = yield* Effect.result(
-          Effect.flatMap(save, (planned) => commit(name, planned, { key, hash })),
+          Effect.flatMap(save, (planned) => commit(name, planned, nextRow, retry)),
         );
         if (Result.isSuccess(attempt)) return attempt.success;
-        return (yield* prior) ?? (yield* Effect.fail(attempt.failure));
+        // A matching winner takes precedence over a stale plan or a lost acknowledgement.
+        const winner = yield* prior;
+        if (winner) return winner;
+        if (attempt.failure._tag === "SqlError") {
+          const [other] = yield* sql<{
+            id: string;
+          }>`SELECT id FROM changes WHERE rowid = ${nextRow}`;
+          if (other) {
+            return yield* new ToolError({
+              message: `Change "${other.id}" was recorded during ${name}. Check the latest records. Try again only if the save is still needed${retry ? ", using the same key and input" : ""}.`,
+            });
+          }
+        }
+        return yield* Effect.fail(attempt.failure);
       }),
   });
