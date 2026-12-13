@@ -277,8 +277,11 @@ it.effect(
         yield* callAsClient(logVisit, { restaurant, orders: [{ name: "Soup" }] }),
       );
       const order = { type: "order", id: (meal.orders as [{ id: string }])[0].id };
+      const visit = { type: "visit", id: (meal.record as { id: string }).id };
       const plate = { title: "Soup", label: "Plate", kind: "photo", attach_to: [order] };
       const receipt = { ...RECEIPT, label: "Filter" };
+      // A household target keeps the household defaults, even beside a meal.
+      const mixed = { ...RECEIPT, label: "Both", attach_to: [visit, FRIDGE] };
       const before = yield* counting;
       const invalid = yield* requesting({
         files: [
@@ -293,8 +296,28 @@ it.effect(
         /files\.1, files\.2: .*property and vendor.*\nfiles\.3: .*Visit.*\nfiles\.4: .*no Visit/,
       );
       expect(yield* counting).toEqual(before);
-      const asked = yield* requesting({ files: [plate, receipt] });
-      expect(asked.files).toMatchObject([{ property: null }, { property: MAPLE }]);
+      const asked = yield* requesting({ files: [plate, receipt, mixed] });
+      expect(asked.files).toMatchObject([
+        { property: null },
+        { property: MAPLE },
+        { property: MAPLE, attach_to: [visit, FRIDGE] },
+      ]);
+      const both = (yield* arriving(asked.link as string, {
+        ...PNG,
+        entry: "2",
+        sha256: "b".repeat(64),
+      })).arrival;
+      if (!both.ok) return expect.unreachable();
+      expect(yield* getting("document", both.document_id)).toMatchObject({
+        property: MAPLE.name,
+        vendor: RECEIPT.vendor,
+        attached_to: [FRIDGE, visit],
+      });
+      for (const target of [visit, FRIDGE]) {
+        expect((yield* getting(target.type, target.id)).documents).toContainEqual(
+          expect.objectContaining({ id: both.document_id }),
+        );
+      }
       const { arrival } = yield* arriving(asked.link as string, { ...PNG, entry: "0" });
       if (!arrival.ok) return expect.unreachable();
       expect(yield* getting("document", arrival.document_id)).toMatchObject({
