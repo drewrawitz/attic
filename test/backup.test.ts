@@ -219,9 +219,7 @@ it("leaves no zip as it was made behind, when it stops", async () => {
   expect(workFolders()).toEqual(before);
 });
 
-it("stops before it calls anything when its token is a 1Password reference", () => {
-  // As `vp run backup` runs when .env holds a reference and the command is not run under
-  // `op run`. The reference is in the environment, which the command reads before .env.
+it("stops before it calls anything if the token is still a reference after launch", () => {
   const run = spawnSync(process.execPath, ["backup/run.ts"], {
     env: {
       ...process.env,

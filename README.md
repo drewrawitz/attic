@@ -24,7 +24,7 @@ Attic has no app. Your own AI clients connect to a remote MCP server on Cloudfla
 - `test/` runs the stack in `alchemy.run.ts` on local simulators. Tests for the deploy command, nightly chores and [backup by hand](#backup-by-hand) also run without a stack.
 - `household/` is a made-up household: one small set of records that the tests of the read tools share, and two commands that load it into a stage's database and remove it again.
 - `backup/` is `vp run backup`, which takes a [backup by hand](#backup-by-hand) of the database and the files.
-- `deploy.ts` runs Alchemy through the [1Password CLI](#keeping-secrets-in-1password) when needed. `one-password.ts` checks for references that are still unresolved.
+- `run.ts` starts deploys and manual backups through the [1Password CLI](#keeping-secrets-in-1password) when needed. `one-password.ts` checks for references that are still unresolved.
 - `docs/adr/` records decisions and the reasons behind them.
 - `GLOSSARY.md` is the vocabulary used in code and docs.
 
@@ -171,17 +171,18 @@ vp exec alchemy deploy --stage staging
    GOOGLE_CLIENT_SECRET="op://Private/Attic/google-client-secret"
    ```
 
-3. Deploy as usual:
+3. Deploy or take a backup as usual:
 
    ```bash
    vp run deploy
+   vp run backup
    ```
 
-If a setting in `.env` needs 1Password, `vp run deploy` starts `op run` for you. Approve the 1Password prompt, then review Alchemy's plan as usual. Values already set in your shell take precedence over `.env`. If the CLI is missing or you cancel, the deploy stops.
+Both commands start `op run` for you when they need a reference in `.env`. Values already set in your shell take precedence over `.env`. If the CLI is missing or you cancel, the command stops. A backup only looks up the Cloudflare credentials, backup folder and encryption recipient in `.env`. It keeps 1Password's output masking on.
 
 For interactive approval, Alchemy needs a direct connection to your terminal. The deploy command uses `op run --no-masking` in that case, so 1Password won't hide secrets if a tool prints them. Check terminal output before sharing it. Redirecting output or passing `--no-input` keeps masking on.
 
-For development or a manual backup that needs a reference, use `op run --env-file .env -- vp run dev` or `op run --env-file .env -- vp run backup`.
+For development with a reference, use `op run --env-file .env -- vp run dev`.
 
 Any setting can be a reference. The age private key that opens a backup can stay in 1Password the same way, as [Encrypting backups](#encrypting-backups) shows. Leave `OP_SERVICE_ACCOUNT_TOKEN` unset: a service account reads secrets with no fingerprint, so any program on the machine could.
 
