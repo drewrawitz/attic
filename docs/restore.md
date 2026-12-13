@@ -20,20 +20,26 @@ If the database is too old to roll back or files are missing, restore a zip to a
 
 ## Load the zip with no other writers
 
-Use only a backup you made and trust. The command runs `database.sql` in local SQLite and holds the archive in memory. For `.zip.age`, [decrypt it with age](../README.md#encrypting-backups) first, in a private folder outside the repo and any synced folder. Keep the original encrypted copy. Use the stage name you just deployed, replacing `recovery` with `prod` only for a fresh production deployment:
+Use only a backup you made and trust. The command runs `database.sql` in local SQLite and holds the archive in memory. For `.zip.age`, [decrypt it with age](../README.md#encrypting-backups) first, in a private folder outside the repo and any synced folder. Keep the original encrypted copy.
+
+For a cloud stage with files to restore, [create an R2 API token](https://developers.cloudflare.com/r2/api/tokens/) with **Object Read & Write** for only the new stage's `FILES` bucket. Set `ATTIC_RESTORE_ACCESS_KEY_ID` and `ATTIC_RESTORE_SECRET_ACCESS_KEY` to its S3 access key ID and secret access key in your shell or as 1Password references in `.env`. The restore command uses them for [create-only writes](https://developers.cloudflare.com/r2/api/s3/conditional-operations/). The Worker never needs them. Revoke the token and remove the settings after the attempt. Local stages need neither setting.
+
+Use the stage name you just deployed, replacing `recovery` with `prod` only for a fresh production deployment:
 
 ```bash
 vp run restore recovery /path/to/attic-backup.zip
 ```
 
-Check the stage and approve the single `Restore` action. A stage in `.alchemy/` on this machine takes precedence over a cloud stage of the same name. The command checks the export, row counts, file sizes and MD5s against `manifest.json`. It refuses an incompatible table list or conflicting migration history. Use a matching version of Attic if the schema has changed.
+Check the stage and approve the single `Restore` action. A stage in `.alchemy/` on this machine takes precedence over a cloud stage of the same name. The command checks every zip entry's CRC before running the export, then checks the export, row counts, file sizes and MD5s against `manifest.json`. Checksums detect accidental damage. They cannot tell you who made the zip.
 
-The database must have no Property, Change or other application rows except Categories, and the R2 bucket must be empty. Restore replaces the starter Categories, keeps the stage's migration history and adds no Change. It writes each file under its original R2 key and checks the type when given and the MD5 by reading it back. This includes files kept for undo. Then it checks the database is still empty and loads all the rows in one D1 batch.
+**For an older backup, use the same command.** Deploy the fresh stage from this checkout first. The backup's migration names and hashes must match the start of the stage's history, and that history must match the checkout. Attic applies the missing migrations to a copy in memory. It leaves the zip and the stage's migration history alone. If migration 0007 would discard any `dish_interests`, restore stops. Recover those rows separately before continuing.
+
+The database must contain only the unmodified starter Categories, and the R2 bucket must be empty. Restore creates each file under its original R2 key and stops if another writer has taken it. It reads back every file, including those kept for undo, to check its MD5 and its type when given. Then one D1 batch checks the database is still fresh, replaces the starter Categories and loads the other rows without adding a Change.
 
 **If the command stops, keep clients disconnected.** R2 cannot roll back with D1. A failed run can leave files behind, and a lost reply can mean a completed restore. Inspect both stores before retrying. If in doubt, keep the failed stage isolated and start with another empty one. Never empty a live stage to get past a refusal.
 
 ## Open a Receipt before switching clients
 
-1. Check `tablesChecked` and `filesChecked` against the manifest. The first covers Attic's tables, excluding `__alchemy_migrations`; the second covers every file. If `documentsWithoutFile` is nonzero, inspect `documents_without_a_file` in the manifest. Those Documents lacked files when the backup was taken. Look for the files in an earlier backup.
+1. Check `filesChecked` against the manifest. `tablesChecked` covers Attic's tables after migration, excluding `__alchemy_migrations`, so it can differ from an older manifest. If `documentsWithoutFile` is nonzero, inspect `documents_without_a_file` in the manifest. Those Documents lacked files when the backup was taken. Look for the files in an earlier backup.
 2. Connect one client to the new address ending in `/mcp` and sign in again. Choose a Receipt from `files` with a `document.id`. Ask for `get_document_link` with that id, open the returned link yourself, and check the Receipt. Check a recent Change and the records it touched. Do not assume a save made after the backup survived, even if you still have its retry key.
 3. Once satisfied, reconnect the remaining clients and update the callback if the address changes. Remove the decrypted working copy. For a drill, disconnect the test client, remove the extra callback and retire only the disposable stage after checking its name. `vp run backup` always reads `prod`.

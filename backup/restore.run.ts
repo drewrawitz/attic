@@ -17,7 +17,14 @@ export const restoreStack = (path: string) =>
         Effect.gen(function* () {
           const db = yield* Cloudflare.D1.QueryDatabase(database);
           const files = yield* Cloudflare.R2.ReadWriteBucket(bucket);
-          return () => restore(path, db, files);
+          const bucketName = yield* bucket.bucketName;
+          const accountId = yield* bucket.accountId;
+          return Effect.fnUntraced(function* () {
+            return yield* restore(path, db, files, {
+              bucketName: yield* bucketName,
+              accountId: yield* accountId,
+            });
+          });
         }).pipe(
           Effect.provide(Cloudflare.D1.QueryDatabaseLocal),
           Effect.provide(Cloudflare.R2.ReadWriteBucketLocal),

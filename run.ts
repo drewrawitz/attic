@@ -21,12 +21,18 @@ const settings = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {
 let needsOp = false;
 const needed =
   task === "restore"
-    ? ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"]
+    ? [
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_API_TOKEN",
+        "ATTIC_RESTORE_ACCESS_KEY_ID",
+        "ATTIC_RESTORE_SECRET_ACCESS_KEY",
+      ]
     : task === "backup"
       ? backupSettings
       : Object.keys(settings);
 for (const name of needed) {
   const setting = process.env[name] ?? settings[name] ?? "";
+  if (task === "restore" && setting) process.env[name] = setting;
   if (isReference(setting)) {
     process.env[name] = setting.trim();
     needsOp = true;
