@@ -153,6 +153,92 @@ it.effect("request_upload_link turns away what it does not take, by name", () =>
   }).pipe(Effect.provide(TestDatabase)),
 );
 
+it.effect("a list needs distinct labels and valid details and destinations for every file", () =>
+  Effect.gen(function* () {
+    yield* loadHousehold;
+    yield* todayIs(TODAY);
+    const before = yield* counting;
+    const receipt = { ...RECEIPT, label: "Filter receipt" };
+    for (const [input, reason] of [
+      [{}, "title and kind"],
+      [{ ...RECEIPT, files: [receipt] }, "not both"],
+      [{ files: [] }, "at least one"],
+      [{ files: Array(51).fill(receipt) }, "at most 50"],
+      [{ files: [RECEIPT] }, "label"],
+      [{ files: [{ ...receipt, label: " " }] }, "label"],
+      [{ files: [{ ...receipt, total: 12.345 }] }, "total"],
+      [{ files: [{ ...receipt, notes: "extra" }] }, "notes"],
+      [{ files: [{ ...receipt, attach_to: [{ ...FRIDGE, extra: 1 }] }] }, "extra"],
+    ] as const) {
+      expect((yield* requesting(input)).refused).toContain(reason);
+    }
+    const bad = yield* requesting({
+      files: [
+        receipt,
+        { ...receipt, label: " FILTER  receipt " },
+        { ...receipt, label: "Part", attach_to: [{ type: "item", id: "missing" }] },
+        { ...receipt, label: "Box", property: "Unknown" },
+      ],
+    });
+    expect(bad.refused).toMatch(/files\.1: .*label.*\nfiles\.2: .*missing.*\nfiles\.3: .*Unknown/);
+    expect(yield* counting).toEqual(before);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("only an entry of this list can supply a file's details, until the link runs out", () =>
+  Effect.gen(function* () {
+    yield* loadHousehold;
+    yield* todayIs("2021-06-01");
+    const before = yield* counting;
+    const asked = yield* requesting({
+      files: [
+        { label: "Sticker", title: "Model", kind: "photo", attach_to: [HEARTH, HEARTH] },
+        { label: "Receipt", ...RECEIPT, property: MAPLE.name },
+      ],
+    });
+    expect(asked.files).toEqual([
+      {
+        entry: 0,
+        label: "Sticker",
+        property: null,
+        attach_to: [{ ...HEARTH, name: "Hearth Heating and Air" }],
+      },
+      { entry: 1, label: "Receipt", property: MAPLE, attach_to: [{ ...FRIDGE, name: "Fridge" }] },
+    ]);
+    const link = asked.link as string;
+    for (const entry of [undefined, "", "01", "-1", "1.0", "2", FRIDGE.id]) {
+      const refused = yield* arriving(link, { ...PNG, entry });
+      expect(refused.arrival).toEqual({
+        ok: false,
+        refused: expect.stringContaining("x-upload-entry"),
+      });
+      expect(refused.stored).toEqual([]);
+    }
+    expect(yield* counting).toEqual({ ...before, requests: before.requests + 1 });
+    const first = yield* arriving(link, { ...PNG, entry: "1" });
+    if (!first.arrival.ok) return expect.unreachable();
+    const id = first.arrival.document_id;
+    const second = yield* arriving(link, { ...PNG, entry: "0" });
+    expect(second.stored).toEqual([]);
+    expect(second.arrival).toEqual({ ok: true, document_id: id, change_id: expect.any(String) });
+    expect(yield* getting("document", id)).toMatchObject({
+      title: RECEIPT.title,
+      total: RECEIPT.total,
+      property: MAPLE.name,
+      attached_to: [FRIDGE, HEARTH],
+    });
+    yield* TestClock.adjust("15 minutes");
+    const expired = yield* arriving(link, { ...PNG, entry: "0", sha256: "b".repeat(64) });
+    expect(expired.arrival).toEqual({ ok: false, refused: expect.stringContaining("run out") });
+    expect(expired.stored).toEqual([]);
+    expect(yield* counting).toEqual({
+      documents: before.documents + 1,
+      requests: before.requests + 1,
+      changes: before.changes + 2,
+    });
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
 // Before the Elm Court apartment ended, both Properties were current.
 it.effect("with not exactly one Current property, a Document on a record is at no Property", () =>
   Effect.gen(function* () {

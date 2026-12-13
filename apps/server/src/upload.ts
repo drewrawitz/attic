@@ -1,11 +1,13 @@
 import {
   checkSignature,
+  ENTRY_HEADER,
   FILE_TYPES,
   MOST_FILE_BYTES,
   MOST_FILE_MEGABYTES,
   receiveFile,
   shownRequest,
   ToolError,
+  UNEXPECTED,
   UPLOAD_LINK_RAN_OUT,
   type ArrivedFile,
 } from "@attic/core";
@@ -75,26 +77,172 @@ const UPLOAD_STYLE = `
   .sent button { justify-self: start; margin: 0.25rem 0 0; }
   .read-out { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }`;
 
-// The page that takes the files. It sends each one on its own, with its SHA-256, to the
-// address it was opened at, which has the signature in it, and says for each how far it got.
-// What the model gave is put on the page as text, never as markup, and the script is handed
-// none of it.
-const uploadPage = (shown: { title: string; kind: string; attach_to: ReadonlyArray<string> }) => {
-  const onto = shown.attach_to.map(escapeHtml).join(", ");
-  const kind = escapeHtml(shown.kind.charAt(0).toUpperCase() + shown.kind.slice(1));
-  return page(
-    "Add a file to Attic",
-    `<h1>Add a file to Attic</h1>
-<section class="what" aria-label="What each file becomes">
+const MATCH_STYLE = `
+  html { scroll-padding-bottom: 5rem; }
+  body { margin: 1.5rem auto; color: #1a1a1a; overflow-wrap: anywhere; }
+  h1 { margin-bottom: 0.5rem; }
+  #help { margin: 0 0 1rem; color: #444; }
+  #expected { padding: 0; margin: 0 0 1rem; list-style: none; }
+  #expected li { padding: 0.625rem 0; border-top: 1px solid #e6e6e6; }
+  .target { display: block; font-size: 0.875rem; color: #555; }
+  .target::first-letter { text-transform: uppercase; }
+  .sent li { grid-template-columns: 5rem minmax(0, 1fr) auto; }
+  .sent .name, .sent .size { font-size: 0.8125rem; color: #555; }
+  .sent .preview { grid-area: 1 / 1 / 4; align-self: start; padding: 0; margin: 0; width: 5rem; height: 5rem; border: 0; border-radius: 8px; background: #f0f0f0; font-size: 0.8125rem; color: #555; }
+  .preview img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+  .sent select, .sent .target, .sent strong, .sent .state, .sent button:not(.preview) { grid-column: 2 / -1; }
+  .sent .state:empty, .sent .target:empty { display: none; }
+  select, button, .pick { touch-action: manipulation; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .pick:active, button:enabled:active { opacity: 0.75; }
+  .preview:disabled { cursor: default; }
+  select, .sent button { font: inherit; min-height: 44px; border: 1px solid #aaa; border-radius: 8px; background: white; color: inherit; padding: 0.5rem; }
+  select { width: 100%; }
+  #actions { position: sticky; bottom: 0; padding: 0.75rem 0; background: white; border-top: 1px solid #ddd; }
+  #confirm:disabled { color: #555; background: #eee; border-color: #eee; cursor: default; }
+  dialog { padding: 0; border: 0; border-radius: 12px; }
+  dialog::backdrop { background: #000a; }
+  dialog button { display: block; padding: 0; border: 0; margin: 0; width: 100%; background: white; line-height: 3; }
+  dialog img { display: block; max-width: 90vw; max-height: 75dvh; margin: auto; }`;
+
+type Shown = { title: string; kind: string; attach_to: ReadonlyArray<string> };
+
+// Only escaped text crosses into the page. Each choice is the position of that text in
+// the list, never an id the browser can replace.
+const expectedFiles = (files: ReadonlyArray<Shown & { label: string }>) => {
+  const entries = files.map(({ label, title, kind, attach_to }) => {
+    const onto = attach_to.join(", ") || "No attachment";
+    const detail = label === title ? kind : `${kind}: ${title}`;
+    return `<li><strong>${escapeHtml(label)}</strong><span class="target">${escapeHtml(detail)} · ${escapeHtml(onto)}</span></li>`;
+  });
+  return `<p id="help">Choose the originals you have. You’ll match them to these labels before uploading.</p>
+<ul id="expected">${entries.join("")}</ul>
+<dialog id="zoom" aria-label="File preview"><button><img alt="">Close preview</button></dialog>`;
+};
+
+// A list waits for explicit choices. Only after confirmation does it join the same queue
+// as files that all go to one destination. A retry keeps the confirmed choice.
+const MATCH_FILES = `
+const zoom = byId("zoom");
+zoom.querySelector("button").onclick = () => zoom.close();
+const preview = (file) => {
+  const button = document.createElement("button");
+  button.className = "preview";
+  button.disabled = true;
+  button.textContent = "No preview";
+  if (file.size > MOST_BYTES || file.type === "application/pdf") return button;
+  const image = new Image();
+  image.alt = "Enlarge " + file.name;
+  image.onload = () => {
+    button.disabled = false;
+    button.replaceChildren(image);
+    button.onclick = () => {
+      zoom.querySelector("img").src = image.src;
+      zoom.showModal();
+    };
+  };
+  image.onerror = () => URL.revokeObjectURL(image.src);
+  image.src = URL.createObjectURL(file);
+  return button;
+};
+
+const choices = [...expected.children].map((item) => ({
+  label: item.querySelector("strong").textContent,
+  target: item.querySelector(".target").textContent,
+}));
+const confirmFiles = byId("confirm");
+const review = () => {
+  const assigned = new Map(rows.filter(row => choices[row.entry]).map(row => [row.entry, row]));
+  for (const row of rows) {
+    const choice = choices[row.entry];
+    choices.forEach(({ label }, index) => {
+      const other = assigned.get(String(index));
+      const option = row.select.options[index + 2];
+      const taken = other && other !== row;
+      option.disabled = taken && !choice;
+      option.text = taken ? (choice ? "Swap: " : "In use: ") + label : label;
+    });
+    row.select.value = row.entry;
+    row.target.textContent = choice ? choice.target : "";
+  }
+  const left = rows.filter(row => row.entry === "").length;
+  const count = assigned.size;
+  confirmFiles.disabled = left > 0 || count === 0;
+  confirmFiles.textContent = left ? "Match or skip " + left + " more" : count === 0 ? "No files to upload" :
+    "Confirm and upload " + count + (count === 1 ? " file" : " files");
+};
+
+const matchFiles = (picked) => {
+  if (!picked.length) return;
+  expected.hidden = true;
+  pick.classList.add("again");
+  byId("pick-text").textContent = "Choose more files";
+  byId("help").textContent = "Match or skip each file. Tap a photo to enlarge it. Choose a label already in use to swap two matches.";
+  for (const file of picked) {
+    const row = rowFor(file);
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "Label for " + file.name);
+    select.add(new Option("Choose a label", ""));
+    select.add(new Option("Skip this file", "skip"));
+    choices.forEach(({ label }, index) => select.add(new Option(label, String(index))));
+    row.entry = "";
+    row.select = select;
+    row.target = document.createElement("span");
+    row.target.className = "target";
+    row.line.prepend(preview(file));
+    row.line.querySelector(".size").after(select, row.target);
+    select.onchange = () => {
+      const next = select.value;
+      const other = choices[next] && rows.find(item => item.entry === next);
+      if (other) other.entry = row.entry;
+      row.entry = next;
+      review();
+      if (other) byId("read-out").textContent = "Swapped " + choices[next].label + " and " + choices[other.entry].label;
+    };
+  }
+  byId("actions").hidden = false;
+  review();
+};
+
+confirmFiles.onclick = async () => {
+  confirmFiles.disabled = true;
+  byId("actions").hidden = byId("help").hidden = true;
+  document.querySelector("h1").textContent = "File uploads";
+  for (const row of rows) {
+    if (row.entry === "skip") {
+      row.select.remove();
+      row.skip();
+    } else {
+      const label = document.createElement("strong");
+      label.textContent = choices[row.entry].label;
+      row.select.replaceWith(label);
+      row.wait();
+    }
+  }
+  for (const row of rows) if (row.state === "waiting") await row.send();
+};`;
+
+const uploadPage = (shown: Shown | { files: ReadonlyArray<Shown & { label: string }> }) => {
+  const matching = "files" in shown;
+  const heading = matching ? "Match files to labels" : "Add a file to Attic";
+  const onto = matching ? "" : shown.attach_to.map(escapeHtml).join(", ");
+  const kind = matching ? "" : escapeHtml(shown.kind.charAt(0).toUpperCase() + shown.kind.slice(1));
+  const details = matching
+    ? expectedFiles(shown.files)
+    : `<section class="what" aria-label="What each file becomes">
   <p class="kind">${kind}</p>
   <p class="title">${escapeHtml(shown.title)}</p>
   <p class="onto">${onto === "" ? "Attached to nothing yet." : `Goes on ${onto}.`}</p>
-</section>
+</section>`;
+  return page(
+    heading,
+    `<h1>${heading}</h1>
+${details}
 <div id="done" class="panel done" hidden><strong>Done.</strong> <span id="done-what"></span>${onto === "" ? "" : ` <span id="done-on">It is</span> on ${onto}.`} You can close this page and go back to the chat.</div>
 <div id="not-all" class="panel not-all" hidden><strong>Not everything went in.</strong> What went wrong is under each file.</div>
-<label class="pick" id="pick"><input type="file" id="files" multiple accept="${TYPES.join(",")}"><span id="pick-text">Choose a photo or file</span></label>
-<p class="note">Each file becomes a Document of its own. Images and PDFs, up to ${MOST_FILE_MEGABYTES} MB each. <span id="until"></span></p>
+<label class="pick" id="pick"><input type="file" id="files" multiple accept="${TYPES.join(",")}"><span id="pick-text">${matching ? "Choose photos or files" : "Choose a photo or file"}</span></label>
+<p class="note">${matching ? "" : "Each file becomes a Document of its own. "}Images and PDFs, up to ${MOST_FILE_MEGABYTES} MB each. <span id="until"></span></p>
 <ul id="sent" class="sent"></ul>
+${matching ? '<div id="actions" hidden><button class="pick" id="confirm" disabled></button></div>' : ""}
 <p id="read-out" class="read-out" role="status"></p>
 <script>
 const MOST_BYTES = ${MOST_FILE_BYTES};
@@ -105,6 +253,7 @@ const byId = (id) => document.getElementById(id);
 const files = byId("files");
 const pick = byId("pick");
 const sent = byId("sent");
+const expected = byId("expected");
 
 // The time the link stops working is in the link, and is shown in this device's own time.
 const until = Number(new URL(location.href).searchParams.get("until"));
@@ -118,12 +267,13 @@ const sizeOf = (bytes) =>
 
 // Sends one file, and says how much of it has gone. fetch cannot say that, so this is XHR.
 // Status 0 is a file that never reached Attic.
-const post = (file, type, sha256, sending) =>
+const post = (file, type, sha256, entry, sending) =>
   new Promise((resolve) => {
     const request = new XMLHttpRequest();
     request.open("POST", location.href);
     request.setRequestHeader("content-type", type);
     request.setRequestHeader("${SHA256_HEADER}", sha256);
+    if (entry !== undefined) request.setRequestHeader("${ENTRY_HEADER}", entry);
     request.upload.onprogress = (event) => { if (event.lengthComputable) sending(event.loaded / event.total); };
     request.onload = () => {
       let answer = {};
@@ -146,9 +296,9 @@ const showAll = () => {
   const linkWorks = stopped === "";
   const busy = rows.some((row) => ["waiting", "sending", "saving"].includes(row.state));
   const settled = rows.length > 0 && !busy;
-  const allIn = settled && rows.every((row) => row.state === "in");
+  const allIn = settled && rows.every((row) => row.state === "in" || row.state === "skipped");
   files.disabled = busy || !linkWorks;
-  pick.hidden = !linkWorks;
+  pick.hidden = !!expected || !linkWorks;
   byId("until").hidden = !linkWorks;
   pick.classList.toggle("busy", busy);
   pick.classList.toggle("again", settled);
@@ -159,8 +309,9 @@ const showAll = () => {
   }
   byId("done").hidden = !allIn;
   byId("not-all").hidden = !settled || allIn;
-  const count = rows.length;
-  byId("done-what").textContent =
+  if (expected) document.querySelector(".note").hidden = allIn;
+  const count = rows.filter((row) => row.state === "in").length;
+  byId("done-what").textContent = expected ? count + " uploaded, " + (rows.length - count) + " skipped." :
     count === 1 ? "The file is in Attic." : (count === 2 ? "Both" : "All " + count) + " files are in Attic.";
   // Only there when the files go on something.
   const doneOn = byId("done-on");
@@ -188,7 +339,7 @@ const rowFor = (file) => {
   line.append(name, size, state, bar, again);
   sent.append(line);
 
-  const row = { again };
+  const row = { again, line };
   rows.push(row);
   // A state that is read out as well as shown, with the panel when there is one. How much has
   // gone is only shown.
@@ -201,7 +352,10 @@ const rowFor = (file) => {
     const sentence = /[.…]$/.test(text) ? text : text + ".";
     byId("read-out").textContent = (file.name + ": " + sentence + " " + showAll()).trim();
   };
-  set("waiting", "Waiting");
+  row.wait = () => set("waiting", "Waiting");
+  row.skip = () => set("skipped", "Skipped");
+  if (!expected) row.wait();
+  else bar.hidden = again.hidden = true;
 
   row.send = async () => {
     if (file.size > MOST_BYTES) return set("failed", "Too big. ${TOO_BIG}");
@@ -215,7 +369,7 @@ const rowFor = (file) => {
       bar.value = 0;
       // How much has gone is only shown. Once all of it has, Attic is saving it, and that is
       // read out, once.
-      const answer = await post(file, type, sha256, (part) => {
+      const answer = await post(file, type, sha256, row.entry, (part) => {
         bar.value = part;
         if (part < 1) state.textContent = "Sending, " + Math.round(part * 100) + "%";
         else if (row.state === "sending") set("saving", "Saving", { going: true });
@@ -233,8 +387,8 @@ const rowFor = (file) => {
       if (answer.error === NOT_THE_HASHED_BYTES) {
         return set("failed", "The file changed on its way to Attic, so it was not saved. Try again.", { retry: true });
       }
-      // An error in Attic may pass. Anything else is the same on a second try.
-      const broke = answer.status >= 500;
+      // Timeouts, rate limits and errors in Attic can pass on a second try.
+      const broke = answer.status >= 500 || answer.status === 408 || answer.status === 429;
       const why = answer.error || (broke ? "Attic hit an error. Try again in a moment." : "Attic did not take it.");
       set("failed", why, { retry: broke });
     } catch (error) {
@@ -246,12 +400,14 @@ const rowFor = (file) => {
 };
 
 files.addEventListener("change", async () => {
-  const picked = [...files.files].map(rowFor);
+  const picked = [...files.files];
   files.value = "";
-  for (const row of picked) await row.send();
+  if (expected) return matchFiles(picked);
+  for (const row of picked.map(rowFor)) await row.send();
 });
+${matching ? MATCH_FILES : ""}
 </script>`,
-    UPLOAD_STYLE,
+    UPLOAD_STYLE + (matching ? MATCH_STYLE : ""),
   );
 };
 
@@ -303,7 +459,12 @@ const fileOf = (request: Request): ArrivedFile | NotTaken => {
       error: `Send the file's SHA-256, as 64 hexadecimal characters, in ${SHA256_HEADER}.`,
     };
   }
-  return { sha256, mimeType: type, size: length };
+  return {
+    sha256,
+    mimeType: type,
+    size: length,
+    entry: request.headers.get(ENTRY_HEADER) ?? undefined,
+  };
 };
 
 /** GET and POST at the upload path, with a request id after it. */
@@ -338,6 +499,6 @@ export const upload = {
     );
     return arrival.ok
       ? json({ document_id: arrival.document_id, change_id: arrival.change_id })
-      : json({ error: arrival.refused }, 400);
+      : json({ error: arrival.refused }, arrival.refused === UNEXPECTED ? 500 : 400);
   },
 } satisfies ExportedHandler<WorkerEnv>;

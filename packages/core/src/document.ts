@@ -1,6 +1,6 @@
 import { Clock, Effect } from "effect";
 import { SqlClient } from "effect/sql";
-import { nameInTable, SHAPES, term, type Listed } from "./records.ts";
+import { distinctRecords, nameInTable, recordKey, SHAPES, term, type Listed } from "./records.ts";
 import { insertRow, runSave, updatedNow, type SaveStep } from "./save.ts";
 import { LINK_RAN_OUT } from "./signed-address.ts";
 import { ToolError } from "./tool.ts";
@@ -126,7 +126,7 @@ export const documentToOpen = Effect.fnUntraced(function* (documentId: string) {
  * What a request holds until its link runs out: what the Document will say, and where it will
  * be. A Vendor is kept by name, and is created when the file arrives if it is not there then.
  */
-export interface UploadRequest {
+interface DocumentDetails {
   readonly title: string;
   readonly kind: Kind;
   readonly doc_date?: string;
@@ -136,6 +136,13 @@ export interface UploadRequest {
   readonly attach_to: ReadonlyArray<AttachedTo>;
   readonly property_id: string | null;
 }
+
+// Keep the original shape for links with one destination, including links already issued.
+type UploadRequest =
+  | DocumentDetails
+  | { readonly files: ReadonlyArray<DocumentDetails & { label: string }> };
+
+export const ENTRY_HEADER = "x-upload-entry";
 
 // The records a list asks for, each with the name it has now, or null when it is not there.
 // A Document can be attached to six types, and D1 takes at most five SELECTs in one UNION
@@ -150,14 +157,24 @@ const ATTACHED_TO_NOW = (() => {
 })();
 
 /** Each record among these once, with its name, or null for one that is not there now. */
-export const attachedToNow = Effect.fnUntraced(function* (wanted: ReadonlyArray<AttachedTo>) {
+const attachedToNow = Effect.fnUntraced(function* (wanted: ReadonlyArray<AttachedTo>) {
   const sql = yield* SqlClient.SqlClient;
-  const once = [...new Map(wanted.map((each) => [`${each.type} ${each.id}`, each])).values()];
+  const once = distinctRecords(wanted);
   if (once.length === 0) return [];
   return yield* sql.unsafe<{ type: AttachableType; id: string; name: string | null }>(
     ATTACHED_TO_NOW,
     [JSON.stringify(once)],
   );
+});
+
+/** Read all the targets of one link once, then name each file's own targets in order. */
+export const attachmentsFor = Effect.fnUntraced(function* (
+  files: ReadonlyArray<{ readonly attach_to?: ReadonlyArray<AttachedTo> }>,
+) {
+  const records = yield* attachedToNow(files.flatMap(({ attach_to }) => attach_to ?? []));
+  const byKey = new Map(records.map((record) => [recordKey(record), record]));
+  return (targets: ReadonlyArray<AttachedTo> = []) =>
+    distinctRecords(targets).map((target) => byKey.get(recordKey(target))!);
 });
 
 /** The request with this id, while its link still works. */
@@ -190,12 +207,18 @@ export const keepUploadRequest = Effect.fnUntraced(function* (
 export const shownRequest = Effect.fnUntraced(function* (requestId: string) {
   const request = yield* uploadRequest(requestId);
   if (request === undefined) return undefined;
-  const attached = yield* attachedToNow(request.attach_to);
-  return {
-    title: request.title,
-    kind: request.kind,
-    attach_to: attached.map(({ type, name }) => `${term(type)} "${name ?? "not there now"}"`),
-  };
+  const attached = yield* attachmentsFor("files" in request ? request.files : [request]);
+  const show = ({ title, kind, attach_to }: DocumentDetails) => ({
+    title,
+    kind,
+    attach_to: attached(attach_to).map(
+      ({ type, name }) => `${term(type)} "${name ?? "not there now"}"`,
+    ),
+  });
+  if ("files" in request) {
+    return { files: request.files.map((file) => ({ label: file.label, ...show(file) })) };
+  }
+  return show(request);
 });
 
 /** A file as it arrived: its SHA-256 as the sender worked it out, its type, and its size. */
@@ -203,6 +226,8 @@ export interface ArrivedFile {
   readonly sha256: string;
   readonly mimeType: string;
   readonly size: number;
+  /** The entry header as sent. Only a list takes one, and requires it. */
+  readonly entry?: string;
 }
 
 // The statement that attaches a Document to each record in a JSON list, keeping one it is
@@ -217,7 +242,7 @@ const FILLED_IN = ["doc_date", "total_cents", "text"] as const;
 
 // What a request names that is not there now: each record it is to be attached to that was
 // deleted, and its Property, which an undo can take out. Each is said as an error says it.
-const goneSince = Effect.fnUntraced(function* (request: UploadRequest) {
+const goneSince = Effect.fnUntraced(function* (request: DocumentDetails) {
   const sql = yield* SqlClient.SqlClient;
   const attached = yield* attachedToNow(request.attach_to);
   const records = attached
@@ -245,8 +270,22 @@ export const documentFrom = Effect.fnUntraced(function* (
   store: (key: string) => Effect.Effect<void, ToolError>,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const request = yield* uploadRequest(requestId);
-  if (request === undefined) return yield* new ToolError({ message: UPLOAD_LINK_RAN_OUT });
+  const link = yield* uploadRequest(requestId);
+  if (link === undefined) return yield* new ToolError({ message: UPLOAD_LINK_RAN_OUT });
+  const request =
+    "files" in link
+      ? link.files.find((_, at) => String(at) === file.entry)
+      : file.entry === undefined
+        ? link
+        : undefined;
+  if (request === undefined) {
+    return yield* new ToolError({
+      message:
+        "files" in link
+          ? `Send the entry number from this link in ${ENTRY_HEADER}, from 0 to ${link.files.length - 1}.`
+          : `This link takes no ${ENTRY_HEADER}. Leave it out.`,
+    });
+  }
 
   // A record can be deleted in the minutes the link lasts.
   const gone = yield* goneSince(request);

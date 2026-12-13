@@ -27,13 +27,15 @@ import { asClientWith, type Call, type Fields } from "./support/household.ts";
 // never told a file is there already because an earlier run sent it.
 const OURS = `LIKE 'Upload test%'`;
 const cleanUp = onDatabase(
+  `DROP TRIGGER IF EXISTS refuse_upload`,
   `DELETE FROM changes WHERE id IN (
      SELECT change_id FROM change_records
       WHERE coalesce(json_extract(coalesce(after, before), '$.title'),
                      json_extract(coalesce(after, before), '$.name')) ${OURS})`,
   `DELETE FROM documents WHERE title ${OURS}`,
   `DELETE FROM vendors WHERE name ${OURS}`,
-  `DELETE FROM upload_requests WHERE json_extract(request, '$.title') ${OURS}`,
+  `DELETE FROM upload_requests WHERE coalesce(json_extract(request, '$.title'),
+                                               json_extract(request, '$.files[0].title')) ${OURS}`,
 );
 
 const asClient = asClientWith(cleanUp);
@@ -221,6 +223,134 @@ test(
       expect(one.body.document_id).not.toBe(two.body.document_id);
       const documents = yield* documentNamed(call, "Upload test pages");
       expect(documents.map(({ status }) => status)).toEqual(["pending", "pending"]);
+    }),
+  ),
+);
+
+test(
+  "one link files two pairs of photos and a Receipt by entry, skipping one and retrying only the failed POST",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const since = Date.now() - 1;
+      const fridge = { type: "item", id: "seed-item-fridge" };
+      const microwave = { type: "item", id: "seed-item-microwave" };
+      const photo = (label: string, target: Fields) => ({
+        label,
+        title: `Upload test ${label}`,
+        kind: "photo",
+        attach_to: [target],
+      });
+      const files = [
+        photo("Fridge front", fridge),
+        photo("Fridge sticker", fridge),
+        photo("Microwave front", microwave),
+        photo("Microwave sticker", microwave),
+        {
+          label: "Receipt <both>",
+          title: "Upload test sale",
+          kind: "receipt",
+          attach_to: [fridge, microwave],
+          vendor: "Upload test shop",
+          total: 857.29,
+          text: "Order 1216",
+          date: "2026-11",
+        },
+      ];
+      const asked = yield* call("request_upload_link", { files });
+      const link = asked.link as string;
+      expect(asked.files).toMatchObject(files.map(({ label }, entry) => ({ label, entry })));
+      const page = (yield* opened(link)).body.toString();
+      expect(page).toContain("Receipt &lt;both&gt;");
+      expect(page).toContain("Item &quot;Fridge&quot;");
+      expect(page).not.toContain(fridge.id);
+      expect(page).not.toContain("Order 1216");
+      const send = (entry: number, headers = {}) =>
+        Effect.promise(() =>
+          posting(link, aFile(`${since} original ${entry}`), {
+            "x-upload-entry": String(entry),
+            ...headers,
+          }),
+        );
+      const ids = [];
+      for (const entry of [3, 4, 2, 0]) {
+        if (entry === 4) {
+          // Between the first photo and the Receipt, R2 turns down the fridge photo.
+          const failed = yield* send(0, { "x-content-sha256": "a".repeat(64) });
+          expect(failed.body.error).toContain("does not match");
+        }
+        const posted = yield* send(entry);
+        expect(posted.status).toBe(200);
+        const id = posted.body.document_id as string;
+        ids.push(id);
+        const expected = files[entry]!;
+        expect(yield* storedObject(id)).toEqual(aFile(`${since} original ${entry}`));
+        const document = yield* call("get_record", { type: "document", id });
+        expect(document).toMatchObject({
+          title: expected.title,
+          kind: expected.kind,
+          attached_to: expected.attach_to,
+          changes: [{ id: posted.body.change_id, tool: "request_upload_link" }],
+          ...(entry === 4
+            ? { total: 857.29, doc_date: "2026-11", vendor: "Upload test shop", text: "Order 1216" }
+            : { total: null, vendor: null }),
+        });
+      }
+      expect((yield* send(0)).body).toEqual({ document_id: ids[3], change_id: null });
+      expect(yield* documentNamed(call, "Upload test Fridge sticker")).toEqual([]);
+      expect(yield* keysSince(since)).toEqual(ids.sort());
+    }),
+  ),
+);
+
+test(
+  "a failed write gets a retryable server error, and the same entry can be sent again",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const title = "Upload test interrupted";
+      const asked = yield* call("request_upload_link", {
+        files: [{ label: "Box", title, kind: "photo" }],
+      });
+      const bytes = aFile(`interrupted ${Date.now()}`);
+      const send = Effect.promise(() =>
+        posting(asked.link as string, bytes, { "x-upload-entry": "0" }),
+      );
+      yield* onDatabase(`CREATE TRIGGER refuse_upload BEFORE INSERT ON documents
+        BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`);
+      expect((yield* send).status).toBe(500);
+      expect(yield* documentNamed(call, title)).toEqual([]);
+      yield* onDatabase(`DROP TRIGGER refuse_upload`);
+      expect((yield* send).status).toBe(200);
+      expect(yield* documentNamed(call, title)).toHaveLength(1);
+    }),
+  ),
+);
+
+test(
+  "a missing or invalid entry, an expired link and a deleted target store nothing, and other entries still work",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const since = Date.now() - 1;
+      const saved = yield* call("save_vendor", { name: "Upload test former vendor" });
+      const vendor = { type: "vendor", id: (saved.record as Fields).id };
+      const files = [
+        { label: "Estimate", title: "Upload test estimate", kind: "quote", attach_to: [vendor] },
+        { label: "Photo", title: "Upload test photo", kind: "photo" },
+      ];
+      const { link } = (yield* call("request_upload_link", { files })) as { link: string };
+      yield* call("delete_record", vendor);
+      const bytes = aFile(`invalid ${since}`);
+      expect((yield* Effect.promise(() => posting(link, bytes))).body.error).toContain(
+        "x-upload-entry",
+      );
+      const send = (url: string, entry: string) =>
+        Effect.promise(() => posting(url, bytes, { "x-upload-entry": entry }));
+      expect((yield* send(link, "2")).status).toBe(400);
+      expect((yield* send(link, "0")).body.error).toContain("was deleted");
+      const expired = yield* signedLink(new URL(link).pathname, since);
+      expect((yield* send(expired, "1")).status).toBe(410);
+      expect(yield* keysSince(since)).toEqual([]);
+      expect(yield* documentNamed(call, "Upload test estimate")).toEqual([]);
+      expect((yield* send(link, "1")).status).toBe(200);
     }),
   ),
 );
