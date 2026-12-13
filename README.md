@@ -34,6 +34,8 @@ Every `save_*` tool, `add_note`, `log_work` and `log_visit` takes an optional `i
 
 If the reply gets lost, retry the same tool with the same key and input. A reply with `replayed: true` gives the original Change and record ids, even if someone has since edited or undone that Change. Use `get_record` for current details, the Project for a Quote, or `get_schema` for a Category. A different tool or input with a used key is refused. Give a second meal its own key even if the order was identical.
 
+If another Change lands while Attic plans your save, Attic can refuse the save even when the Change affects an unrelated record. This applies with or without a key. Check the latest records before trying again. If you still need the same save, reuse its original input and key.
+
 ## Development
 
 - Install dependencies:
