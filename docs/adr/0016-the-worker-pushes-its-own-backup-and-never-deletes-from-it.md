@@ -1,5 +1,7 @@
 # The Worker pushes its own backup every night, and never deletes from it
 
+**Superseded by [ADR 0018](0018-the-user-takes-a-backup-by-hand.md).** The User takes backups by hand. Only the file sweep still runs at night (ADR 0011).
+
 What Cloudflare keeps does not outlive the account. D1 Time Travel reaches back 7 days on Workers Free, covers no file in R2, and is gone with the database (ADR 0012). Filling an Attic takes hours of interviews, so a copy of the data has to leave Cloudflare. Three things about that copy are hard to change once there are backups that follow them:
 
 - **The Worker pushes the backup itself, every night.** A Cron Trigger fires the Worker's `scheduled` handler. It asks Cloudflare's API for an export of the database and streams the SQL file into the backup bucket: any S3-compatible bucket at another provider, which the User sets up and names in the settings. Nothing outside Cloudflare has to run, be awake, or hold a Cloudflare token.

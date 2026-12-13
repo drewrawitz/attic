@@ -47,9 +47,6 @@ export const AUTHORIZE_LIMIT = Cloudflare.RateLimit("AUTHORIZE_LIMIT", {
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 
-// Where the Worker reaches Cloudflare's own API, which it asks for an export of the database.
-const CLOUDFLARE_API_URL = "https://api.cloudflare.com/client/v4";
-
 // A setting that cannot be used stops here, so a deploy stops before it changes anything.
 const notUsable = (message: string) =>
   Effect.fail(new Config.ConfigError(new ConfigProvider.SourceError({ message })));
@@ -79,8 +76,7 @@ const timezone = optional("ATTIC_TIMEZONE").pipe(
   ),
 );
 
-// The hour of the nightly run, on the User's clock. It is at night because a running export
-// blocks the database's other requests, as D1's docs say.
+// The hour of the file sweep, on the User's clock.
 const NIGHTLY_HOUR = 3;
 
 const MINUTES_IN_DAY = 24 * 60;
@@ -115,62 +111,6 @@ const currency = optional("ATTIC_CURRENCY").pipe(
   }),
 );
 
-// The backup's six settings: the backup bucket, which is any S3-compatible bucket at another
-// provider, a key to it, and the Cloudflare API token the Worker exports the database with.
-// That token is not the deploy token. It is made by hand, with only the permission an export
-// needs. The README says what each setting is.
-const backupSettings = {
-  BACKUP_ENDPOINT: optional("BACKUP_ENDPOINT"),
-  BACKUP_REGION: optional("BACKUP_REGION"),
-  BACKUP_BUCKET: optional("BACKUP_BUCKET"),
-  BACKUP_ACCESS_KEY_ID: optional("BACKUP_ACCESS_KEY_ID"),
-  BACKUP_SECRET_ACCESS_KEY: optional("BACKUP_SECRET_ACCESS_KEY"),
-  CLOUDFLARE_EXPORT_TOKEN: optional("CLOUDFLARE_EXPORT_TOKEN"),
-};
-
-// The names of the six. The tests leave every one of them unset.
-export const BACKUP_SETTINGS = Object.keys(backupSettings);
-
-// Plain http is only for an address on this machine, which is where the tests' stand-in for
-// the bucket is. An export is the whole database.
-const THIS_MACHINE = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const httpsOrThisMachine = (address: string) => {
-  if (!URL.canParse(address)) return false;
-  const { protocol, hostname } = new URL(address);
-  return protocol === "https:" || (protocol === "http:" && THIS_MACHINE.has(hostname));
-};
-
-// What the Worker is bound to for the backup: all six, the two that are secrets as secrets, or
-// nothing at all. The backup is off unless it is configured. With none of the six, the nightly
-// run says the backup is off.
-const backup = Config.all(backupSettings).pipe(
-  Config.mapEffect((given) => {
-    const missing = Object.entries(given)
-      .filter(([, text]) => text === "")
-      .map(([name]) => name);
-    if (missing.length === BACKUP_SETTINGS.length) return Effect.succeed(undefined);
-    // A backup that is set up in part would fail every night, where only the log shows it.
-    if (missing.length > 0) {
-      return notUsable(
-        `The backup is set up in part. Missing: ${missing.join(", ")}. Set all six, or none of them for no backup.`,
-      );
-    }
-    // The bucket's name and an object's key go after the endpoint, so it ends without a slash.
-    const endpoint = given.BACKUP_ENDPOINT.replace(/\/+$/, "");
-    if (!httpsOrThisMachine(endpoint)) {
-      return notUsable(
-        `BACKUP_ENDPOINT is "${endpoint}", which is not an https address. Give the address of the provider's S3 API with https:// in front, such as https://s3.example.com.`,
-      );
-    }
-    return Effect.succeed({
-      ...given,
-      BACKUP_ENDPOINT: endpoint,
-      BACKUP_SECRET_ACCESS_KEY: Redacted.make(given.BACKUP_SECRET_ACCESS_KEY),
-      CLOUDFLARE_EXPORT_TOKEN: Redacted.make(given.CLOUDFLARE_EXPORT_TOKEN),
-    });
-  }),
-);
-
 export const Worker = Cloudflare.Worker(
   "Worker",
   Effect.gen(function* () {
@@ -186,23 +126,13 @@ export const Worker = Cloudflare.Worker(
         ? Config.String(name).pipe(Config.mapEffect(notReference(name)), Config.withDefault(""))
         : Config.NonEmptyString(name).pipe(Config.mapEffect(notReference(name)));
     const secret = (name: string) => setting(name).pipe(Config.map(Redacted.make));
-    // Only dev mode reads another address for Google or for Cloudflare's API, which is how
-    // the tests stand in for them. A deploy always binds their own.
+    // Only dev mode reads the addresses of the tests' stand-in for Google.
     const addressOf = (name: string, url: string) =>
       dev ? Config.String(name).pipe(Config.withDefault(url)) : Config.succeed(url);
-    // Only dev mode reads this one, and only the tests set it: how long the Worker waits
-    // between two calls about an export, in milliseconds, so that no test sits through the
-    // real wait. A deploy binds nothing, and the Worker waits as long as its own code says.
-    const exportWaitMs = dev ? yield* optional("EXPORT_WAIT_MS") : "";
-    const forTests: { readonly EXPORT_WAIT_MS?: string } =
-      exportWaitMs === "" ? {} : { EXPORT_WAIT_MS: exportWaitMs };
-    // Only dev mode reads this one too, and only the tests set it: the key links are signed
-    // with, so that a test can sign a link that has run out. A deploy always binds the key
-    // Alchemy made.
+    // Tests can sign a link that has run out. A deploy always binds the key Alchemy made.
     const testSigningKey = dev ? yield* optional("SIGNING_KEY") : "";
     const consentSecret = yield* ConsentSecret;
     const signingKey = yield* SigningKey;
-    const db = yield* DB;
     const timeZone = yield* timezone;
 
     return {
@@ -212,8 +142,6 @@ export const Worker = Cloudflare.Worker(
       // The newest date the workerd inside this Alchemy version accepts, so that
       // `alchemy dev` and a deploy run under the same date. Raise it when Alchemy is upgraded.
       compatibility: { flags: ["nodejs_compat"], date: "2026-09-25" },
-      // The one Cron Trigger. It fires the Worker's `scheduled` handler, which runs every
-      // nightly chore, so a new chore needs no trigger of its own.
       crons: [nightlyCron(timeZone)],
       // A string binds as plain text and a redacted value as a secret.
       env: {
@@ -231,14 +159,6 @@ export const Worker = Cloudflare.Worker(
         SIGNING_KEY: testSigningKey === "" ? signingKey.text : Redacted.make(testSigningKey),
         ATTIC_TIMEZONE: timeZone,
         ATTIC_CURRENCY: yield* currency,
-        // What the nightly run asks Cloudflare to export. Both ids come from the stack, so
-        // neither is a setting.
-        CLOUDFLARE_API_URL: yield* addressOf("CLOUDFLARE_API_URL", CLOUDFLARE_API_URL),
-        CLOUDFLARE_ACCOUNT_ID: db.accountId,
-        DATABASE_ID: db.databaseId,
-        // All six of the backup's bindings, or none of them.
-        ...(yield* backup),
-        ...forTests,
       },
       // Local dev has no use for a domain.
       ...(domain !== "" && !dev ? { domain } : {}),

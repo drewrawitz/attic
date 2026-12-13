@@ -23,7 +23,6 @@ import { search } from "./tools/search.ts";
 import { undo } from "./tools/undo.ts";
 import { walkTheHouse, walkTheHousePrompt } from "./tools/walk-the-house.ts";
 
-export { today } from "./dates.ts";
 export {
   DAYS_A_FILE_IS_KEPT,
   DOCUMENT_PATH,

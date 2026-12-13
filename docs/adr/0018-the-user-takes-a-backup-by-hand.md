@@ -1,6 +1,6 @@
 # The User takes a backup by hand, of the database and the files
 
-ADR 0016 set up a nightly backup that the Worker pushes to a bucket at another provider. It is still off: it needs that provider, a second Cloudflare token, and a Cron Trigger. And it covers the database alone, since the copy of the files (issue 60) was closed as not planned. So nothing copies the Receipts and photos in R2 anywhere.
+This replaces ADR 0016. The nightly export needed a bucket at another provider and a second Cloudflare token. It covered the database alone, leaving out the Receipts and photos in R2.
 
 Attic is not changed every day. A User who records a repair or files a Receipt now and then needs a backup after they do, not one every night. `vp run backup` takes one when they ask:
 
@@ -12,7 +12,7 @@ Attic is not changed every day. A User who records a repair or files a Receipt n
 
 ## Considered options
 
-- **Turn on the nightly backup of ADR 0016.** It needs a bucket at another provider, a key, and a token, all to cover the database alone. It runs every night whether anything changed or not.
+- **Keep the nightly export as an option.** It would give the User a daily copy of the database even if they forgot to take a backup. That leaves a second export to maintain and still depends on the User to back up the files.
 - **Upload to Google Drive through its API.** The command would need an OAuth client of its own, and a refresh token kept somewhere and renewed. A sync client does the same with nothing in the repo, and works the same for another service.
 - **Encrypt with a passphrase.** The command would need the secret every time it runs, kept in `.env` or brought in from a password manager, and a backup would be as strong as the passphrase. A public key needs no secret to encrypt with.
 - **Rely on the encryption of the place the zip syncs to.** Google Drive encrypts what it stores, with keys Google holds, so anyone who gets into the account reads the zip.
@@ -21,11 +21,11 @@ Attic is not changed every day. A User who records a repair or files a Receipt n
 ## Consequences
 
 - ADR 0016 turned down a backup pulled from outside Cloudflare because a machine has to be on and a Cloudflare token kept on it. For a backup taken by hand, the machine is on by definition, and the token is the deploy token, which `.env` holds already.
-- The nightly backup stays. It is off unless configured, and a User who wants one every night can still turn it on.
+- The Worker holds no backup credentials. Its Cron Trigger runs only the file sweep (ADR 0011).
 - A backup is only as fresh as the last time the User took one. Nothing reminds them.
 - An export blocks the database's other requests while it runs, for a moment at this size. A client that calls Attic then waits.
 - The command reads every file every time. That is about 60 MB today, and the run takes seconds. If the bucket grows to where that is too slow, it can skip files that an earlier zip holds already.
-- A backup is only as good as the restore that was run from it, and none has been run from a zip yet. That is a follow-up to issue 61.
+- A backup is only as good as the restore that was run from it, and none has been run from a zip yet (issue 95).
 - Without `ATTIC_BACKUP_RECIPIENT`, the zip is not encrypted. It holds the User's Receipts and the details of their home, so it is then as safe as the folder it is in and the account that folder syncs to. The command says so after every backup it does not encrypt.
 - The zip is made in a temporary folder only the User can read, and removed once it is encrypted into the folder. An unencrypted copy never reaches the folder a sync client watches.
 - A lost private key loses every backup encrypted to it. It has to be kept where the User keeps what they cannot lose, and a new key pair only covers the backups after it.

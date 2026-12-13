@@ -18,7 +18,7 @@ Checked against the Workers and D1 limits docs on 2026-10-09, and measured on a 
 ## Consequences
 
 - The browser hashes a file before uploading it, so the Worker never spends CPU hashing.
-- The backup copies files in small batches across runs instead of all at once.
+- The backup runs on the User's machine, outside the Worker's limits (ADR 0018).
 - CPU time is the limit to watch, not the number of D1 calls. A signed-in tool call already sits at 10 ms with a placeholder tool that makes one query, so the real tools are expected to go over it. Cloudflare is not cutting anything off. Tool calls failing for CPU would be the sign that it is time for the paid plan.
 - The rate limit on registration and the sign-in page is a brake, not a cap. It cannot keep a determined caller from using up the 1,000 KV writes a day. One deployment serves one User, so that is accepted. A counter in D1 or the paid plan would close it.
 - Time Travel reaches back 7 days, not 30. That is one reason the change log (ADR 0011) and the off-Cloudflare backup exist.
