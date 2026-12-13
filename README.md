@@ -23,8 +23,8 @@ Attic has no app. Your own AI clients connect to a remote MCP server on Cloudfla
 - `migrations/` is the database schema. It is applied on every deploy, and to the local database on every start.
 - `test/` runs the stack in `alchemy.run.ts` on local simulators. Tests for the deploy command and [backup by hand](#backup-by-hand) run without a stack.
 - `household/` is a made-up household: one small set of records that the tests of the read tools share, and two commands that load it into a stage's database and remove it again.
-- `backup/` is `vp run backup`, which takes a [backup by hand](#backup-by-hand) of the database and the files.
-- `run.ts` starts deploys and manual backups through the [1Password CLI](#keeping-secrets-in-1password) when needed. `one-password.ts` checks for references that are still unresolved.
+- `backup/` takes a [backup by hand](#backup-by-hand) and [restores it into a fresh stage](docs/restore.md).
+- `run.ts` starts deploys, backups and restores through the [1Password CLI](#keeping-secrets-in-1password) when needed. `one-password.ts` checks for references that are still unresolved.
 - `docs/adr/` records decisions and the reasons behind them.
 - `GLOSSARY.md` is the vocabulary used in code and docs.
 
@@ -189,7 +189,7 @@ vp exec alchemy deploy --stage staging
 
 Both commands start `op run` for you when they need a reference in `.env`. Values already set in your shell take precedence over `.env`. If the CLI is missing or you cancel, the command stops. A backup only looks up the Cloudflare credentials, backup folder and encryption recipient in `.env`. It keeps 1Password's output masking on.
 
-For interactive approval, Alchemy needs a direct connection to your terminal. The deploy command uses `op run --no-masking` in that case, so 1Password won't hide secrets if a tool prints them. Check terminal output before sharing it. Redirecting output or passing `--no-input` keeps masking on.
+For interactive approval, Alchemy needs a direct connection to your terminal. Deploys and restores use `op run --no-masking` in that case, so 1Password won't hide secrets if a tool prints them. Check terminal output before sharing it. A restore only looks up Cloudflare credentials in `.env`.
 
 For development with a reference, use `op run --env-file .env -- vp run dev`.
 
@@ -213,7 +213,7 @@ It backs up the stage `vp run deploy` deploys, with the same `CLOUDFLARE_API_TOK
 
 Every file is checked against the MD5 R2 has for it, and the export has to load into SQLite. If anything fails, the command stops, says why, and leaves no zip. A Document whose file is not in R2 does not stop it: the command lists the Document, and so does the manifest.
 
-It needs nothing set up in Cloudflare. A file deleted from Attic stays in R2 for 30 days, so that undo can bring it back, and a backup in that time has it too, with no Document. Restoring from it is not written down yet.
+It needs nothing set up in Cloudflare. A file deleted from Attic stays in R2 for 30 days, so that undo can bring it back, and a backup in that time has it too, with no Document. See [Restoring Attic](docs/restore.md) to roll back the database or recover the records and files from a zip.
 
 #### Encrypting backups
 

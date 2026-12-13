@@ -1,7 +1,7 @@
 import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
-import { ATTIC, DATABASE } from "../../household/stack.ts";
+import { ATTIC, DATABASE } from "../../stage.ts";
 import { deploy } from "./harness.ts";
 
 // Runs SQL of a test's own on the database the Worker reads, as one atomic batch. A test needs

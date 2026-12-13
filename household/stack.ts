@@ -1,31 +1,8 @@
 import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { State } from "alchemy/State";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import { ATTIC, DATABASE, stageState } from "../stage.ts";
 import { insertStatements, removeStatements } from "./records.ts";
-
-// The stack in alchemy.run.ts and its database, by the names they have there.
-export const ATTIC = "attic";
-export const DATABASE = "DB";
-
-// A stage that `vp run dev` or the tests made keeps its state in .alchemy/ on this machine, and
-// a deployed stage keeps it in the Cloudflare state store (ADR 0013). A command is told only
-// the stage's name, so it looks on this machine first. A local stage is then reached with no
-// Cloudflare account, the same as `vp run dev`.
-const state = Layer.unwrap(
-  Effect.gen(function* () {
-    const stage = yield* Alchemy.Stage;
-    const local = Alchemy.localState();
-    const onThisMachine = yield* State.pipe(
-      Effect.flatten,
-      Effect.flatMap((store) => store.listStages(ATTIC)),
-      Effect.provide(local),
-      Effect.orDie,
-    );
-    return onThisMachine.includes(stage) ? local : Cloudflare.state();
-  }),
-);
 
 /** What a command does with the made-up household. */
 export type Operation = "load" | "remove";
@@ -42,7 +19,7 @@ export type Operation = "load" | "remove";
 export const householdStack = (operation: Operation) =>
   Alchemy.Stack(
     "attic-household",
-    { providers: Cloudflare.providers(), state },
+    { providers: Cloudflare.providers(), state: stageState },
     Effect.gen(function* () {
       const database = yield* Cloudflare.D1.Database.ref(DATABASE, { stack: ATTIC });
 

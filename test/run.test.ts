@@ -69,6 +69,28 @@ it("deploy uses 1Password only for unresolved settings and never retries without
   expect(deploy()).toMatchObject({ status: 7, stdout: "" });
 });
 
+it("restore needs an explicit stage and decrypted zip and never defaults to prod", ({
+  onTestFinished,
+}) => {
+  const cwd = mkdtempSync(join(tmpdir(), "attic-restore-test-"));
+  onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+  const restore = (...args: string[]) =>
+    spawnSync(process.execPath, [launcher, "restore", ...args], {
+      cwd,
+      env: { PATH: cwd },
+      encoding: "utf8",
+    });
+  writeFileSync(join(cwd, "alchemy"), '#!/bin/sh\necho "$* $ATTIC_RESTORE_ZIP"', { mode: 0o755 });
+  writeFileSync(join(cwd, ".env"), "GOOGLE_CLIENT_SECRET=op://test/settings/google\n");
+  expect(restore("backup.zip").status).toBe(1);
+  expect(restore("drill", "backup.zip.age").status).toBe(1);
+  expect(restore("--yes", "backup.zip").status).toBe(1);
+  expect(restore("drill", "my backup.zip")).toMatchObject({
+    status: 0,
+    stdout: "deploy backup/restore.run.ts --force --stage drill my backup.zip\n",
+  });
+});
+
 it("backup resolves its own settings and keeps masking on even in a terminal", ({
   onTestFinished,
 }) => {
