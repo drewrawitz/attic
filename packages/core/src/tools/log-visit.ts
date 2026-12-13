@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import { partialDate, today } from "../dates.ts";
 import { dishesFor, dishFields, planDish } from "../dish.ts";
 import { familyFor, familyMemberIds } from "../family-member.ts";
-import { inCents } from "../money.ts";
+import { amount, inCents } from "../money.ts";
 import { branchAt } from "../restaurant.ts";
 import { reviews, reviewsFor } from "../review.ts";
 import {
@@ -35,6 +35,8 @@ Save the recap first. If the User has originals, use the returned ids in request
 
 Give one Order per serving. For one shared plate put everyone who shared it in ordered_by. Put someone who only tried a bite in tasted_by instead. Use Family member ids or "I" for the User. Keep future ideas only in notes, for example "I want the ravioli next time because I liked the sauce. Kit wants the bisque."
 
+From a menu screenshot, copy the wording into menu.description and the base price into menu.price on the Order. These update this branch's Dish even for a past Visit. For the meal itself, use description for the wording then, price for the Receipt price including add-ons, and modifications for customizations. Give a detail in both places to save it on both records. With only a Receipt, send menu: {} because omitting menu lets today's Orders supply details for a new Dish.
+
 Put each person's reviews on the Order they tried, including a taste. Use top-level reviews only for explicit opinions of the whole Visit. Record any of rating, observations and repeat independently. Never average scores, infer a score or repeat intent, or turn a Review into a stated taste. The same Family member on the same Order or Visit updates just their Review. Omitted Reviews stay.
 
 To correct a Visit, give its id and the id of each Order to correct. A new name selects or creates the Dish at this branch. To correct only the wording, include the current Dish id in dish. Entries without ids add Orders. Omitted Orders stay. Leave out a field or send null to keep it. Use clear to empty a field. Returns the Change id, the Visit as get_record shows it and Order and Dish ids in input order.`;
@@ -51,8 +53,14 @@ const Order = Schema.Struct({
       "Menu name at the time. Without dish, this identifies the Dish and is required for a new Order. With dish, this is only the Order's wording.",
     ),
   ),
-  description: dishFields.fields.description,
-  price: dishFields.fields.price,
+  description: optional(Schema.String.annotate({ description: "Verbatim wording at this meal." })),
+  price: optional(amount("Price for this serving, including add-ons.")),
+  menu: optional(
+    Schema.Struct({
+      description: dishFields.fields.description,
+      price: dishFields.fields.price,
+    }),
+  ),
   modifications: optional(
     Schema.String.annotate({
       description: "Changes requested for this serving, such as sauce on the side.",
@@ -130,21 +138,45 @@ const planOrders = Effect.fnUntraced(function* (
     [...orders.flatMap(({ dish }) => dish ?? []), ...rows.map((row) => row.dish_id)],
     orders.flatMap(({ name }) => name ?? []),
   );
-  // Only today's servings identified by name can supply details for a new Dish.
-  const byName = Map.groupBy(orders, ({ dish, name }) =>
-    isToday && dish === undefined && name !== undefined ? nameKey(name) : undefined,
-  );
-  const newDish = referredOnce(
-    Effect.fnUntraced(function* (name: string) {
-      const servings = byName.get(nameKey(name));
-      const step = yield* planDish(menu, {
-        name,
-        price: servings?.find((order) => order.price !== undefined)?.price,
-        description: servings?.find((order) => order.description !== undefined)?.description,
-      });
+  // A Dish can appear by id, by name or through an Order being corrected.
+  const dishIdFor = ({ dish, name, id }: Order) => {
+    if (dish !== undefined) return dish;
+    if (name !== undefined) return menu.named(name)?.id;
+    return id === undefined ? undefined : existing.get(id)?.dish_id;
+  };
+  const dishKey = (order: Order) => {
+    const id = dishIdFor(order);
+    return id === undefined ? `name:${nameKey(order.name ?? "")}` : `id:${id}`;
+  };
+  const byDish = Map.groupBy(orders, dishKey);
+  const dishFor = referredOnce(
+    Effect.fnUntraced(function* (entry: Order) {
+      const id = dishIdFor(entry);
+      const found = id === undefined ? undefined : yield* menu.withId(id);
+      const name = found?.name ?? entry.name;
+      if (name === undefined) {
+        return yield* new ToolError({ message: "Give a Dish id or its menu name." });
+      }
+      const servings = byDish.get(dishKey(entry))!;
+      const explicit = servings.flatMap((order) => order.menu ?? []);
+      // With an explicit menu, no serving can fill in a missing base price or description.
+      const sources = !found && isToday && explicit.length === 0 ? servings : explicit;
+      const prices = new Set(sources.flatMap(({ price }) => price ?? []));
+      const descriptions = new Set(sources.flatMap(({ description }) => description ?? []));
+      if (explicit.length > 0 && (prices.size > 1 || descriptions.size > 1)) {
+        return yield* new ToolError({
+          message: `Give one menu price and description for "${name}". Put differences between servings on the Orders.`,
+        });
+      }
+      const [price] = prices;
+      const [description] = descriptions;
+      if (found && price === undefined && description === undefined) {
+        return { type: "dish" as const, id: found.id, name, steps: [] };
+      }
+      const step = yield* planDish(menu, { name, price, description });
       return { ...step, steps: [step] };
     }),
-    nameKey,
+    dishKey,
   );
   return yield* planEvery(entries, (entry) =>
     Effect.gen(function* () {
@@ -157,11 +189,8 @@ const planOrders = Effect.fnUntraced(function* (
         });
       }
       yield* refuseGivenAndCleared(entry, clear);
-      const dishId = entry.dish ?? (name === undefined ? was?.dish_id : undefined);
-      const found = dishId !== undefined ? yield* menu.withId(dishId) : menu.named(name);
-      const dish = found ?? (name === undefined ? undefined : yield* newDish(name));
-      if (!dish) return yield* new ToolError({ message: "Give a Dish id or its menu name." });
-      const current = !was && isToday ? found : undefined;
+      const dish = yield* dishFor(entry);
+      const current = !was && isToday ? menu.named(dish.name) : undefined;
       const wanted = valueOrCleared(clear);
       const columns = definedColumns({
         dish_id: dish.id,
@@ -190,7 +219,7 @@ const planOrders = Effect.fnUntraced(function* (
       return {
         order: { id: row.id, dish_id: dish.id },
         steps: [
-          ...("steps" in dish ? dish.steps : []),
+          ...dish.steps,
           row,
           ...(ordered_by ? replaceLinks(sql, row, "ordered_by", ordered) : []),
           ...(tasted_by ? replaceLinks(sql, row, "tasted_by", tasted) : []),

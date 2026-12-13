@@ -331,18 +331,25 @@ test(
       );
       expect(yield* call("get_record", visit)).toEqual(record);
 
+      const menu = { description: "Testplate house special", price: 11.95 };
+      const selected = { type: "dish", id: links[0].dish_id };
       const edit = yield* call("log_visit", {
         id: visit.id,
         notes: "Testplate corrected",
-        orders: [{ id, name: orders[0].name, ordered_by: [kit, "I"], tasted_by: [] }],
+        orders: [{ id, name: orders[0].name, menu, ordered_by: [kit, "I"], tasted_by: [] }],
       });
+      expect(yield* call("get_record", selected)).toMatchObject(menu);
       expect(yield* call("get_record", order)).toMatchObject({
         dish_id: links[0].dish_id,
         ordered_by: [{ id: kit }, { id: user }],
         tasted_by: [],
         price: 12.3,
       });
-      expect((yield* call("undo", { change_id: edit.change_id })).restored).toHaveLength(2);
+      expect((yield* call("undo", { change_id: edit.change_id })).restored).toHaveLength(3);
+      expect(yield* call("get_record", selected)).toMatchObject({
+        price: orders[0].price,
+        description: orders[0].description,
+      });
       const removed = yield* call("delete_record", visit);
       expect(removed.removed).toHaveLength(51);
       expect(yield* call("get_record", dish)).toMatchObject(dish);
