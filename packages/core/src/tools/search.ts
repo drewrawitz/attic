@@ -52,8 +52,9 @@ const RECORDS = [
   `SELECT 'family_member', id, 'name', name, NULL, NULL, NULL FROM family_members`,
   `SELECT 'dish', id, 'name', name, NULL, NULL, NULL FROM dishes`,
   `SELECT 'visit', id, 'date', date, NULL, NULL, date FROM visits`,
-  `SELECT 'order', orders.id, 'name', orders.name, NULL, NULL, visits.date
-     FROM orders JOIN visits ON visits.id = orders.visit_id`,
+  `SELECT 'order', orders.id, iif(orders.name IS NULL, 'dish', 'name'),
+          coalesce(orders.name, dishes.name), NULL, NULL, visits.date
+     FROM orders JOIN visits ON visits.id = orders.visit_id JOIN dishes ON dishes.id = orders.dish_id`,
 ];
 
 // A Vendor as another record shows it: its name, and its role when it has one.
@@ -304,7 +305,9 @@ const result = (rows: Arr.NonEmptyReadonlyArray<Row>) => {
   return {
     type: record.type,
     id: record.id,
-    [record.name_field]: record.name,
+    ...(record.name_field === "dish"
+      ? { name: record.name, name_source: "dish" }
+      : { [record.name_field]: record.name }),
     property: record.property,
     ...(record.status === null ? {} : { status: record.status }),
     ...(record.date === null ? {} : { date: record.date }),
@@ -326,7 +329,7 @@ export const search = defineTool({
   name: "search",
   description: `Finds records by words: Items, Work, Projects, Vendors, Spaces, Notes, Documents, Restaurants, Family members and Dishes. Every word must be somewhere in the record, and the words can be in different places of it: its name or title, its description, its \`data\`, the text of its Documents, or the name of its Category, Space, or Vendor. So \`samsung kitchen\` finds the Samsung fridge in the Kitchen. An Item is found by every Category it sits under, parents included. A Vendor's role counts with its name, so \`plumber\` finds the Work a plumber did. A Note or a Document is also found by the name of what it is attached to. \`data\` is searched as text, keys included, so \`paint\` finds every Space with paint on record. A word matches anywhere in a text, so \`plumb\` finds both plumber and plumbing, and case is ignored for the letters a to z. Give a few words, not a sentence. With no property, every Property is searched, former ones included. Each result has the record's type, id, name or title, and Property. A Note has its body, an Item its status, and Work its date. Work comes newest first by that date as text, so Work dated only 2023 comes after Work dated 2023-06-12. A Note or a Document says what it is attached to. \`matched\` shows where else the words were found. A long text is cut to the part around the first word found in it. Pass a result's type and id to get_record for the whole record. At most ${MOST_RESULTS} records come back, with a note when there were more.
 
-Look up a Restaurant by name or street address without saving anything. Each branch shows its address. Find a Dish by menu wording or branch, a Visit by branch or notes, and an Order by Dish or historical menu wording. Find Family members by name or alias. To find the User, give types ["family_member"] and words "I". Check ambiguous matches with the User. A Property filter excludes Family members and all dining records.
+Look up a Restaurant by name or street address without saving anything. Each branch shows its address. Find a Dish by menu wording or branch, a Visit by branch or notes, and an Order by Dish or historical menu wording. On an Order, name_source: "dish" means the result shows the current Dish name because the name at the meal is unknown. Find Family members by name or alias. To find the User, give types ["family_member"] and words "I". Check ambiguous matches with the User. A Property filter excludes Family members and all dining records.
 
 Pass a Family member's id as \`family_member\` to find Items they own and Spaces they use, with or without words. Use types ["item"] or ["space"] for just one list. Using a Space does not imply owning its Items.`,
   input: Schema.Struct({

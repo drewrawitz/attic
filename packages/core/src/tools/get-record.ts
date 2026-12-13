@@ -436,7 +436,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
      WHERE record.id = ?1`,
 
   visit: (type) => `
-    SELECT record.id, record.date, record.kind, record.notes, record.data,
+    SELECT record.id, record.date, record.kind, record.notes AS visit_notes, record.data,
            record.restaurant_id, branch.name AS restaurant, branch.address,
            ${familyMembers("attendees", "SELECT family_member_id FROM visit_attendees WHERE visit_id = record.id")},
            ${list(
@@ -564,7 +564,9 @@ export const readRecord = Effect.fnUntraced(function* (type: Type, id: string) {
   }
 
   const row = type === "space" ? showingFromProperty(found as SpaceRow) : found;
-  return cut(formatRow({ type, ...row }));
+  // Keep plain text apart from the JSON list of Notes until after formatting.
+  const { visit_notes, ...record } = formatRow({ type, ...row });
+  return cut(visit_notes === undefined ? record : { ...record, notes: visit_notes });
 });
 
 export const getRecord = defineTool({

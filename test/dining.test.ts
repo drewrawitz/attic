@@ -314,6 +314,12 @@ test(
         restaurant_id: branch.id,
         orders: [{ dish_id, name: null, description: null, price: null }],
       });
+      const matches = yield* call("search", { words: orders[49].name, types: ["order"] });
+      expect(matches.results).toMatchObject([
+        { id, name: orders[49].name },
+        { date: "2022-01", name: orders[49].name, name_source: "dish" },
+      ]);
+      expect((matches.results as Fields[])[0]).not.toHaveProperty("name_source");
       expect((yield* call("delete_record", dish)).refused).toContain(id);
       expect((yield* call("delete_record", { type: "family_member", id: user })).refused).toContain(
         "Order",
@@ -334,10 +340,11 @@ test(
       const edit = yield* call("log_visit", {
         id: visit.id,
         notes: "Testplate corrected",
-        orders: [{ id, ordered_by: [kit, "I"], tasted_by: [] }],
+        orders: [{ id, name: orders[0].name, ordered_by: [kit, "I"], tasted_by: [] }],
       });
       expect((edit.record as Fields).orders).toHaveLength(50);
       expect(yield* call("get_record", order)).toMatchObject({
+        dish_id: links[0].dish_id,
         ordered_by: [{ id: kit }, { id: user }],
         tasted_by: [],
         price: 12.3,

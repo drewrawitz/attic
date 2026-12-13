@@ -93,12 +93,7 @@ export const formatRow = (row: object): Record<string, unknown> =>
     Object.fromEntries(
       Object.entries(row).map(([column, value]) => [
         column,
-        // Visit notes are plain text, even if the text happens to look like a JSON list.
-        JSON_COLUMNS.has(column) &&
-        typeof value === "string" &&
-        !(column === "notes" && "type" in row && row.type === "visit")
-          ? storedJson(value)
-          : value,
+        JSON_COLUMNS.has(column) && typeof value === "string" ? storedJson(value) : value,
       ]),
     ),
   );
