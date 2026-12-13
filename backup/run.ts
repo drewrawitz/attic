@@ -30,6 +30,10 @@ const folder = folderSetting.startsWith("~/")
   ? join(homedir(), folderSetting.slice(2))
   : resolve(ROOT, folderSetting);
 
+// The age public key a backup is encrypted to. Its private key opens the backup, and is kept
+// somewhere else, such as a password manager. Without one, the zip is not encrypted.
+const recipient = process.env.ATTIC_BACKUP_RECIPIENT?.trim() || undefined;
+
 const token = process.env.CLOUDFLARE_API_TOKEN?.trim() ?? "";
 if (token === "") stop("Set CLOUDFLARE_API_TOKEN in .env, the token `vp run deploy` uses.");
 
@@ -55,18 +59,24 @@ const database = deployed("DB");
 const bucket = deployed("FILES");
 
 try {
-  const { path, bytes, manifest } = await takeBackup({
+  const { path, bytes, encrypted, manifest } = await takeBackup({
     apiUrl: "https://api.cloudflare.com/client/v4",
     token,
     accountId: database.accountId!,
     databaseId: database.databaseId!,
     bucket: bucket.bucketName!,
     folder,
+    recipient,
     takenAt: new Date(),
     say: (line) => console.log(line),
   });
   const megabytes = (bytes / 1024 / 1024).toFixed(1);
   console.log(`\nBacked up to ${path} (${megabytes} MB).`);
+  console.log(
+    encrypted
+      ? "It is encrypted. Only the private key of ATTIC_BACKUP_RECIPIENT opens it."
+      : "It is not encrypted. `vp run backup:keygen` makes a key to encrypt backups with.",
+  );
   console.log(
     `${manifest.database.rows.documents ?? 0} Documents, ${manifest.files.length} files.`,
   );

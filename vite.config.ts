@@ -30,6 +30,8 @@ export default defineConfig({
       // A backup of the database and the files, into ATTIC_BACKUP_DIR (ADR 0018). It reads
       // the stage that `deploy` deploys, and must never be replayed from the cache.
       backup: { command: "node backup/run.ts", cache: false },
+      // A new key pair to encrypt backups with. It prints the private key, so it is never cached.
+      "backup:keygen": { command: "node backup/keygen.ts", cache: false },
     },
   },
   // The root tests run the stack in alchemy.run.ts on local simulators, all but one file, which

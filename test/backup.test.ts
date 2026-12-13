@@ -1,6 +1,7 @@
-import { afterAll, beforeEach, expect, it } from "@effect/vitest";
+import { afterAll, afterEach, beforeEach, expect, it } from "@effect/vitest";
+import { Decrypter, generateHybridIdentity, identityToRecipient } from "age-encryption";
 import { unzipSync } from "fflate";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BackupFailure, takeBackup } from "../backup/backup.ts";
@@ -39,13 +40,15 @@ const KEPT: StoredFile = { key: "doc-kept", body: bytes("a deleted receipt") };
 const TAKEN_AT = new Date(2026, 11, 12, 19, 44, 25);
 let folder = "";
 beforeEach(() => {
-  folder = mkdtempSync(join(tmpdir(), "attic-backup-"));
+  folder = mkdtempSync(join(tmpdir(), "attic-backup-test-"));
   cloudflare.exportsWill({ sql: SQL });
   cloudflare.bucketWill({ files: [FRIDGE, KEPT] });
 });
+afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-const backup = () =>
+const backup = (recipient?: string) =>
   takeBackup({
+    recipient,
     apiUrl: cloudflare.apiUrl,
     token: TOKEN,
     accountId: "test-account",
@@ -166,4 +169,51 @@ it("never says the token, even when Cloudflare's answer has it in it", async () 
   expect(String(failure)).toContain("[hidden]");
   expect(String(failure)).not.toContain(TOKEN);
   expectNothingLeft();
+});
+
+// The folders the backup makes its zip in, before it goes where it belongs.
+const workFolders = () =>
+  readdirSync(tmpdir()).filter(
+    (name) => name.startsWith("attic-backup-") && !name.startsWith("attic-backup-test-"),
+  );
+
+it("encrypts the zip to the recipient, so only its private key opens it", async () => {
+  const identity = await generateHybridIdentity();
+  const before = workFolders();
+  const { path, encrypted, manifest } = await backup(await identityToRecipient(identity));
+
+  expect(encrypted).toBe(true);
+  expect(readdirSync(folder)).toEqual(["attic-backup-2026-12-12-194425.zip.age"]);
+  const sealed = readFileSync(path);
+  expect(sealed.subarray(0, 21).toString()).toBe("age-encryption.org/v1");
+  expect(sealed.includes(Buffer.from("database.sql"))).toBe(false);
+
+  const decrypter = new Decrypter();
+  decrypter.addIdentity(identity);
+  const entries = unzipSync(await decrypter.decrypt(new Uint8Array(sealed)));
+  expect(new TextDecoder().decode(entries["database.sql"])).toBe(SQL);
+  expect(entries["files/doc-fridge.png"]).toEqual(FRIDGE.body);
+  expect(JSON.parse(new TextDecoder().decode(entries["manifest.json"]))).toEqual(manifest);
+  // The zip as it was made, before it was encrypted, is gone.
+  expect(workFolders()).toEqual(before);
+});
+
+it("opens with no other key", async () => {
+  const { path } = await backup(await identityToRecipient(await generateHybridIdentity()));
+  const decrypter = new Decrypter();
+  decrypter.addIdentity(await generateHybridIdentity());
+  await expect(decrypter.decrypt(new Uint8Array(readFileSync(path)))).rejects.toThrow();
+});
+
+it("refuses a recipient that is not an age public key before it asks Cloudflare anything", async () => {
+  await expect(backup("not-a-key")).rejects.toThrow("The recipient is not an age public key");
+  expect(cloudflare.calls).toHaveLength(0);
+  expectNothingLeft();
+});
+
+it("leaves no zip as it was made behind, when it stops", async () => {
+  const before = workFolders();
+  cloudflare.bucketWill({ files: [KEPT, FRIDGE], damaged: "doc-fridge" });
+  await expect(backup()).rejects.toThrow(BackupFailure);
+  expect(workFolders()).toEqual(before);
 });

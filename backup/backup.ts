@@ -1,14 +1,19 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { createWriteStream, rmSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { createReadStream, createWriteStream, rmSync } from "node:fs";
+import { mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { finished } from "node:stream/promises";
+import { Readable } from "node:stream";
+import { finished, pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import { Encrypter } from "age-encryption";
 import { Zip, ZipDeflate, ZipPassThrough } from "fflate";
 import { FILE_TYPES } from "../packages/core/src/document.ts";
 
-// A backup taken by hand (ADR 0018): the database and every file in R2, checked, in one zip.
+// A backup taken by hand (ADR 0018): the database and every file in R2, checked, in one zip,
+// encrypted with age when it is given a recipient.
 
 /** Where a backup comes from and where it goes. */
 export interface BackupOptions {
@@ -21,6 +26,11 @@ export interface BackupOptions {
   readonly bucket: string;
   /** The folder the zip goes in. It is made if it is not there. */
   readonly folder: string;
+  /**
+   * An age public key (`age1...`). The zip is encrypted to it, and only its private key opens
+   * it. With none, the zip is written as it is.
+   */
+  readonly recipient?: string;
   /** When the backup is taken. It names the zip. */
   readonly takenAt: Date;
   /** How long to wait before asking again whether an export is done. */
@@ -75,6 +85,7 @@ export interface Manifest {
 export interface BackupResult {
   readonly path: string;
   readonly bytes: number;
+  readonly encrypted: boolean;
   readonly manifest: Manifest;
 }
 
@@ -112,9 +123,11 @@ interface ListedObject {
 
 /**
  * Takes a backup: an export of the database and every object in the bucket, checked, and
- * written as `attic-backup-<date>-<time>.zip` in the folder. The zip is written under another
- * name and renamed once it is whole, so a sync client never picks up half of one. A backup that
- * fails leaves no zip.
+ * written as `attic-backup-<date>-<time>.zip` in the folder, or as `.zip.age` when it is
+ * encrypted. The zip is made in a folder of its own under the system's temporary folder, so an
+ * unencrypted copy never reaches the folder a sync client watches. It goes into the folder
+ * under another name and is renamed once it is whole, so a sync client never picks up half of
+ * one. A backup that fails, or is stopped, leaves nothing behind.
  */
 export const takeBackup = async (options: BackupOptions): Promise<BackupResult> => {
   const say = options.say ?? (() => {});
@@ -123,6 +136,17 @@ export const takeBackup = async (options: BackupOptions): Promise<BackupResult> 
   const fail = (message: string): never => {
     throw new BackupFailure(hide(message));
   };
+
+  // A recipient that is not one stops the backup before anything is asked of Cloudflare.
+  let encrypter: Encrypter | undefined;
+  if (options.recipient !== undefined) {
+    encrypter = new Encrypter();
+    try {
+      encrypter.addRecipient(options.recipient);
+    } catch (error) {
+      fail(`The recipient is not an age public key: ${String(error)}`);
+    }
+  }
 
   const account = `${options.apiUrl}/accounts/${encodeURIComponent(options.accountId)}`;
   const bucketPath = `${account}/r2/buckets/${encodeURIComponent(options.bucket)}/objects`;
@@ -241,12 +265,14 @@ export const takeBackup = async (options: BackupOptions): Promise<BackupResult> 
   } while (cursor !== undefined);
   say(`Downloading ${objects.length} files...`);
 
-  // The zip is written as it is made, one file at a time.
+  // The zip is written as it is made, one file at a time, in a folder only this user can read.
   await mkdir(options.folder, { recursive: true });
-  const name = `attic-backup-${stamp(options.takenAt)}.zip`;
+  const name = `attic-backup-${stamp(options.takenAt)}.zip${encrypter === undefined ? "" : ".age"}`;
   const path = join(options.folder, name);
   const partial = `${path}.partial`;
-  const out = createWriteStream(partial, { mode: 0o600 });
+  const work = await mkdtemp(join(tmpdir(), "attic-backup-"));
+  const made = join(work, "backup.zip");
+  const out = createWriteStream(made, { mode: 0o600 });
   let zipError: Error | null = null;
   const zip = new Zip((error, chunk, final) => {
     if (error !== null) {
@@ -266,10 +292,11 @@ export const takeBackup = async (options: BackupOptions): Promise<BackupResult> 
     if (out.writableNeedDrain) await once(out, "drain");
   };
 
-  // A backup that is stopped with Ctrl-C takes its half of a zip with it too, or a sync client
-  // would upload that.
+  // A backup that is stopped with Ctrl-C takes what it wrote with it too, or a sync client
+  // would upload half of a zip.
   const interrupted = (signal: NodeJS.Signals) => {
     out.destroy();
+    rmSync(work, { recursive: true, force: true });
     rmSync(partial, { force: true });
     process.exit(signal === "SIGINT" ? 130 : 143);
   };
@@ -328,8 +355,23 @@ export const takeBackup = async (options: BackupOptions): Promise<BackupResult> 
     zip.end();
     await finished(out);
     if (zipError !== null) throw zipError;
+
+    // Into the folder, encrypted on the way when there is a recipient.
+    const destination = createWriteStream(partial, { mode: 0o600 });
+    if (encrypter === undefined) {
+      await pipeline(createReadStream(made), destination);
+    } else {
+      const plain = Readable.toWeb(createReadStream(made)) as ReadableStream<Uint8Array>;
+      const sealed = await encrypter.encrypt(plain);
+      await pipeline(Readable.fromWeb(sealed as NodeReadableStream<Uint8Array>), destination);
+    }
     await rename(partial, path);
-    return { path, bytes: out.bytesWritten, manifest };
+    return {
+      path,
+      bytes: (await stat(path)).size,
+      encrypted: encrypter !== undefined,
+      manifest,
+    };
   } catch (error) {
     out.destroy();
     await rm(partial, { force: true });
@@ -337,6 +379,7 @@ export const takeBackup = async (options: BackupOptions): Promise<BackupResult> 
   } finally {
     process.off("SIGINT", interrupted);
     process.off("SIGTERM", interrupted);
+    await rm(work, { recursive: true, force: true });
   }
 };
 

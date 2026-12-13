@@ -15,6 +15,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
+    "age-encryption": "0.3.1",
     "alchemy": "catalog:",
     "aws4fetch": "1.0.20",
     "effect": "catalog:",

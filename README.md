@@ -176,7 +176,30 @@ It backs up the stage `vp run deploy` deploys, with the same `CLOUDFLARE_API_TOK
 
 Every file is checked against the MD5 R2 has for it, and the export has to load into SQLite. If anything fails, the command stops, says why, and leaves no zip. A Document whose file is not in R2 does not stop it: the command lists the Document, and so does the manifest.
 
-It needs nothing set up in Cloudflare. A file deleted from Attic stays in R2 for 30 days, so that undo can bring it back, and a backup in that time has it too, with no Document. The zip holds your Receipts and the details of your home, so it is as safe as the folder it is in and the account that folder syncs to. Restoring from it is not written down yet.
+It needs nothing set up in Cloudflare. A file deleted from Attic stays in R2 for 30 days, so that undo can bring it back, and a backup in that time has it too, with no Document. Restoring from it is not written down yet.
+
+#### Encrypting backups
+
+The zip holds your Receipts and the details of your home. Unencrypted, it is as safe as the folder it is in and the account that folder syncs to. Encrypted, the account only holds a file it cannot read.
+
+A backup is encrypted with [age](https://age-encryption.org) to a public key, and only the matching private key opens it. The public key goes in `.env`, and cannot open anything. The private key goes in your password manager, and nowhere else. So `vp run backup` needs no secret to encrypt, and a copy of `.env` opens no backup.
+
+1. Make a key pair, in your own terminal, and not where anything records what it prints:
+
+   ```bash
+   vp run backup:keygen
+   ```
+
+2. Save the private key it prints, `AGE-SECRET-KEY-PQ-1...`, in your password manager. Without it, no backup can be opened, by you or anyone.
+3. Put the public key it prints in `.env` as `ATTIC_BACKUP_RECIPIENT`, and clear your terminal.
+
+From then on each backup is `attic-backup-<date>-<time>.zip.age`. The zip is made in a temporary folder only you can read, encrypted on its way into `ATTIC_BACKUP_DIR`, and the temporary folder is removed, so an unencrypted copy never reaches the folder that syncs.
+
+The key is a post-quantum hybrid, since a backup is kept for years. To open a backup, install age 1.3 or later, such as with `brew install age`, and give it the private key. With 1Password's CLI, the key goes straight from 1Password to age, and is never written to disk:
+
+```bash
+age -d -i <(op read "op://<vault>/<item>/<field>") attic-backup-2026-12-12-194425.zip.age > attic-backup.zip
+```
 
 ### Nightly backup
 
