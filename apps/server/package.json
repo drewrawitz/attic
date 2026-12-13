@@ -6,11 +6,11 @@
   "dependencies": {
     "@attic/core": "workspace:*",
     "@cloudflare/workers-oauth-provider": "1.2.3",
-    "@effect/sql-d1": "4.0.2",
+    "@effect/sql-d1": "catalog:",
     "@modelcontextprotocol/server": "2.0.0",
     "agents": "0.28.0",
     "aws4fetch": "1.0.20",
-    "effect": "4.0.2"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "latest",

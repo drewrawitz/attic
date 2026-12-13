@@ -1,4 +1,5 @@
-import { Context, Crypto, Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Statement } from "effect/sql/Statement";
@@ -17,12 +18,9 @@ export class AtomicBatch extends Context.Service<
   }
 >()("@attic/core/AtomicBatch") {}
 
-// Effect makes a ULID from the clock and ten random bytes, and wants a whole Crypto service to
-// do it. Web Crypto has the bytes, in a Worker and in Node alike. Attic takes no digests.
-const { randomULID } = Crypto.make({
-  randomBytes: (size) => crypto.getRandomValues(new Uint8Array(size)),
-  digest: () => Effect.die("This Crypto only makes ids."),
-});
+// Effect makes a ULID from the clock and random bytes, which Web Crypto has, in a Worker and in
+// Node alike.
+const { ulid } = SecureRandom.make((size) => crypto.getRandomValues(new Uint8Array(size)));
 
 /**
  * Makes ids: one for each record a tool creates, and one for each Change. A write cannot read
@@ -33,7 +31,7 @@ export class Ids extends Context.Service<Ids, { readonly next: Effect.Effect<str
   "@attic/core/Ids",
 ) {
   /** ULIDs, which sort by when they were made. */
-  static readonly layer = Layer.succeed(Ids, Ids.of({ next: Effect.orDie(randomULID) }));
+  static readonly layer = Layer.succeed(Ids, Ids.of({ next: ulid }));
 }
 
 /**

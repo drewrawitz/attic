@@ -6,7 +6,15 @@ packages:
 catalogMode: prefer
 
 catalog:
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/test": 2.0.0-beta.88
+  "@effect/platform-node": 4.2.1
+  "@effect/sql-d1": 4.2.1
+  "@effect/sql-sqlite-node": 4.2.1
+  "@effect/vitest": 4.2.1
   "@types/node": ^24
+  alchemy: 2.0.0-beta.88
+  effect: 4.2.1
   typescript: ^7.0.2
   vite: npm:@voidzero-dev/vite-plus-core@1.0.0
   vite-plus: 1.0.0
@@ -14,10 +22,6 @@ catalog:
 overrides:
   vite@*: "catalog:"
   vitest@*: "catalog:"
-  # Alchemy pins an older workerd. Deployed D1 runs SQLite 3.54.1, which refuses to read a CTE
-  # once a statement holds 100 tables, and this is the first workerd with it, so local D1
-  # refuses the same statements. Drop this once Alchemy pins 1.20261106.1 or later.
-  workerd: 1.20261106.1
 peerDependencyRules:
   allowAny:
     - vite

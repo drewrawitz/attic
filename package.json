@@ -9,13 +9,15 @@
     "prepare": "vp config"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/test": "catalog:",
     "@cloudflare/workers-types": "latest",
-    "@effect/platform-node": "4.0.2",
-    "@effect/vitest": "4.0.2",
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
-    "alchemy": "2.0.0-beta.81",
+    "alchemy": "catalog:",
     "aws4fetch": "1.0.20",
-    "effect": "4.0.2",
+    "effect": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:",
     "vitest": "catalog:"
