@@ -24,6 +24,7 @@ Attic has no app. Your own AI clients connect to a remote MCP server on Cloudfla
 - `test/` runs the stack in `alchemy.run.ts` on local simulators. Two files there run no stack: one calls the code that runs the nightly chores, and one takes a [backup by hand](#backup-by-hand) from a stand-in for Cloudflare's API.
 - `household/` is a made-up household: one small set of records that the tests of the read tools share, and two commands that load it into a stage's database and remove it again.
 - `backup/` is `vp run backup`, which takes a [backup by hand](#backup-by-hand) of the database and the files.
+- `one-password.ts` stops a command that reads a setting which is still a [1Password reference](#keeping-secrets-in-1password), so a reference is never used as a value.
 - `docs/adr/` records decisions and the reasons behind them.
 - `GLOSSARY.md` is the vocabulary used in code and docs.
 
@@ -157,6 +158,29 @@ To deploy a second copy next to the first, pick another stage. Its Worker is nam
 ```bash
 vp exec alchemy deploy --stage staging
 ```
+
+### Keeping secrets in 1Password
+
+`.env` holds two secrets as plain text: `CLOUDFLARE_API_TOKEN`, which can deploy and read everything in the account, and `GOOGLE_CLIENT_SECRET`. With [1Password's CLI](https://developer.1password.com/docs/cli/), each can stay in 1Password, and `.env` holds only a reference to it. Nothing in Attic needs this: a value in `.env` works as before.
+
+1. Install the CLI, such as with `brew install --cask 1password-cli`, and turn on its integration with the 1Password app (Settings, Developer, Integrate with 1Password CLI). Then each command asks for your fingerprint or password before it reads a secret.
+2. Save each secret in an item in 1Password, and put a reference to it in `.env` in place of its value. 1Password's "Copy Secret Reference" gives one, such as:
+
+   ```bash
+   CLOUDFLARE_API_TOKEN="op://Private/Attic/cloudflare-token"
+   GOOGLE_CLIENT_SECRET="op://Private/Attic/google-client-secret"
+   ```
+
+3. Run each command that reads them under `op run`, which puts each value in its place in the command's environment. Alchemy and `vp run backup` read the environment before `.env`:
+
+   ```bash
+   op run --env-file .env -- vp run deploy
+   op run --env-file .env -- vp run backup
+   ```
+
+A value never reaches the disk, or the shell's history. A command run without `op run` reads the reference itself, and stops there, before it changes anything, and says to run it under `op run`. So a deploy never binds a reference as the Worker's Google client secret.
+
+Any setting can be a reference. The age private key that opens a backup can stay in 1Password the same way, as [Encrypting backups](#encrypting-backups) shows. Leave `OP_SERVICE_ACCOUNT_TOKEN` unset: a service account reads secrets with no fingerprint, so any program on the machine could.
 
 ### Backup by hand
 

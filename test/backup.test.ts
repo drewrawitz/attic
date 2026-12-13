@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { afterAll, afterEach, beforeEach, expect, it } from "@effect/vitest";
 import { Decrypter, generateHybridIdentity, identityToRecipient } from "age-encryption";
 import { unzipSync } from "fflate";
@@ -216,4 +217,20 @@ it("leaves no zip as it was made behind, when it stops", async () => {
   cloudflare.bucketWill({ files: [KEPT, FRIDGE], damaged: "doc-fridge" });
   await expect(backup()).rejects.toThrow(BackupFailure);
   expect(workFolders()).toEqual(before);
+});
+
+it("stops before it calls anything when its token is a 1Password reference", () => {
+  // As `vp run backup` runs when .env holds a reference and the command is not run under
+  // `op run`. The reference is in the environment, which the command reads before .env.
+  const run = spawnSync(process.execPath, ["backup/run.ts"], {
+    env: {
+      ...process.env,
+      CLOUDFLARE_API_TOKEN: "op://Private/Attic/cloudflare-token",
+      ATTIC_BACKUP_DIR: folder,
+    },
+    encoding: "utf8",
+  });
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain("CLOUDFLARE_API_TOKEN is a 1Password reference, not its value");
+  expectNothingLeft();
 });

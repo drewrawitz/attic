@@ -430,3 +430,24 @@ test(
     });
   }).pipe(Effect.ensuring(restoreSettings)),
 );
+
+test(
+  "a 1Password reference as a setting stops a deploy, and the Worker that was there stays",
+  Effect.gen(function* () {
+    // Run without `op run`, a reference reaches the deploy as it is written in .env.
+    const secret = yield* Effect.flip(
+      deployWith({ GOOGLE_CLIENT_SECRET: "op://Private/Attic/google-client-secret" }),
+    );
+    expect(String(secret)).toContain(
+      "GOOGLE_CLIENT_SECRET is a 1Password reference, not its value",
+    );
+    expect(String(secret)).toContain("op run --env-file .env -- vp run <command>");
+    const optional = yield* Effect.flip(deployWith({ ATTIC_TIMEZONE: "op://Private/Attic/tz" }));
+    expect(String(optional)).toContain("ATTIC_TIMEZONE is a 1Password reference");
+
+    yield* eventually(async (url) => {
+      expect((await browser().get(`${url}/authorize`)).status).not.toBe(503);
+    });
+    // Nothing was deployed, so there is nothing to put back unless this test has failed.
+  }).pipe(Effect.ensuring(restoreSettings)),
+);
