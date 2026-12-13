@@ -16,8 +16,12 @@ for (const [name, value] of Object.entries(settings)) {
 }
 
 const args = ["deploy", "--stage", "prod", ...process.argv.slice(2)];
+// op masks output through a pipe, but Alchemy needs a terminal to ask for approval.
+// Keep masking when any stream is redirected.
+const terminal = process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY;
+const opFlags = terminal && !args.includes("--no-input") ? ["--no-masking"] : [];
 const run = needsOp
-  ? spawnSync("op", ["run", "--", "alchemy", ...args], { stdio: "inherit" })
+  ? spawnSync("op", ["run", ...opFlags, "--", "alchemy", ...args], { stdio: "inherit" })
   : spawnSync("alchemy", args, { stdio: "inherit" });
 if (run.error) {
   if (!needsOp) throw run.error;

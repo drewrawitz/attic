@@ -179,6 +179,8 @@ vp exec alchemy deploy --stage staging
 
 If a setting in `.env` needs 1Password, `vp run deploy` starts `op run` for you. Approve the 1Password prompt, then review Alchemy's plan as usual. Values already set in your shell take precedence over `.env`. If the CLI is missing or you cancel, the deploy stops.
 
+For interactive approval, Alchemy needs a direct connection to your terminal. The deploy command uses `op run --no-masking` in that case, so 1Password won't hide secrets if a tool prints them. Check terminal output before sharing it. Redirecting output or passing `--no-input` keeps masking on.
+
 For development or a manual backup that needs a reference, use `op run --env-file .env -- vp run dev` or `op run --env-file .env -- vp run backup`.
 
 Any setting can be a reference. The age private key that opens a backup can stay in 1Password the same way, as [Encrypting backups](#encrypting-backups) shows. Leave `OP_SERVICE_ACCOUNT_TOKEN` unset: a service account reads secrets with no fingerprint, so any program on the machine could.
