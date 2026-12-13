@@ -6,20 +6,12 @@ import { serve } from "./stand-in.ts";
 export interface ExportBehavior {
   // The SQL an export holds.
   readonly sql: string;
-  // How many times it says an export is not done yet, before it is. Never done at Infinity.
+  // How many times it says an export is not done yet, before it is.
   readonly notYet?: number;
-  // An answer that the export is not done leaves out the bookmark to ask again with.
-  readonly withoutBookmark?: boolean;
   // The export fails, and this is the reason Cloudflare gives.
   readonly error?: string;
   // The token is turned away, as one without the permission is.
   readonly refusesToken?: boolean;
-  // What the signed address answers with. It serves the SQL unless this is given.
-  readonly signedAddressAnswers?: number;
-  // The signed address serves the SQL in chunks, and does not say how long it is.
-  readonly withoutLength?: boolean;
-  // The connection is dropped with no answer: on a call for an export, or on the download.
-  readonly hangsUpOn?: "call" | "download";
 }
 
 // A file in the stand-in's bucket.
@@ -54,23 +46,15 @@ const bodyOf = async (request: IncomingMessage) => {
   return JSON.parse(text) as Record<string, unknown>;
 };
 
-// Stands in for Cloudflare at the one call the Worker makes to its API, the export of a D1
-// database, and at the signed address that call hands back. Alchemy's local simulators have
-// no such call: local D1 can dump itself, but only through its own binding. So the stand-in
-// holds the Worker to what Cloudflare would: the token, a body that asks to poll, and on every
-// call after the first the bookmark the first one was given. The answers are in the words of
-// Cloudflare's API reference for the call.
-//
-// It also stands in for the two calls a backup by hand makes to read R2 (ADR 0018): the list
-// of the objects in a bucket, a page at a time, and the download of one. The list leaves out
-// `result_info` on its last page, as Cloudflare does.
+// Stands in for Cloudflare's API for a backup by hand (ADR 0018). The D1 export takes a
+// bookmark to poll and gives back a signed address. R2 lists the bucket a page at a time,
+// leaving out `result_info` on the last page, and serves each file by its key.
 export const startFakeCloudflare = async (token: string) => {
   let behavior: ExportBehavior = { sql: "" };
   // The export that is running: its bookmark, and how many more times it is not done.
   let running: { bookmark: string; notYet: number } | undefined;
   let signedAddress: string | undefined;
-  const calls: { account: string; database: string; body: Record<string, unknown> }[] = [];
-  let downloads = 0;
+  const calls: Record<string, unknown>[] = [];
   let bucket: BucketBehavior = { files: [] };
   const buckets: string[] = [];
 
@@ -82,21 +66,15 @@ export const startFakeCloudflare = async (token: string) => {
     const url = new URL(request.url ?? "/", origin);
 
     void (async () => {
-      const exportOf = /^\/client\/v4\/accounts\/([^/]+)\/d1\/database\/([^/]+)\/export$/.exec(
-        url.pathname,
-      );
-      if (request.method === "POST" && exportOf !== null) {
-        if (behavior.hangsUpOn === "call") return request.socket.destroy();
+      if (
+        request.method === "POST" &&
+        /^\/client\/v4\/accounts\/[^/]+\/d1\/database\/[^/]+\/export$/.test(url.pathname)
+      ) {
         const body = await bodyOf(request);
-        calls.push({
-          account: decodeURIComponent(exportOf[1]!),
-          database: decodeURIComponent(exportOf[2]!),
-          body,
-        });
+        calls.push(body);
         const authorization = request.headers.authorization ?? "";
         if (authorization !== `Bearer ${token}` || behavior.refusesToken) {
-          // Cloudflare does not send a token back. This does, so that a test can tell
-          // whether the Worker logs an answer as it came.
+          // Echo the token to check that the backup command keeps it out of errors.
           return send(403, {
             success: false,
             errors: [{ code: 10000, message: `Authentication error for ${authorization}` }],
@@ -115,13 +93,13 @@ export const startFakeCloudflare = async (token: string) => {
         if (body.current_bookmark !== undefined && body.current_bookmark !== running.bookmark) {
           return send(400, MALFORMED);
         }
-        const bookmark = behavior.withoutBookmark ? {} : { at_bookmark: running.bookmark };
+        const at_bookmark = running.bookmark;
         const sendExport = (state: Record<string, unknown>) =>
           send(200, {
             success: true,
             errors: [],
             messages: [],
-            result: { success: true, type: "export", ...bookmark, ...state },
+            result: { success: true, type: "export", at_bookmark, ...state },
           });
 
         if (behavior.error !== undefined) {
@@ -141,24 +119,8 @@ export const startFakeCloudflare = async (token: string) => {
       }
 
       if (request.method === "GET" && `${origin}${request.url}` === signedAddress) {
-        if (behavior.hangsUpOn === "download") return request.socket.destroy();
-        downloads += 1;
-        if (behavior.signedAddressAnswers !== undefined) {
-          // The address is in the answer for the same reason the token is in the one above,
-          // and its signature again by itself, which is how S3 words an error.
-          response.writeHead(behavior.signedAddressAnswers, { "content-type": "application/xml" });
-          return response.end(
-            `<Error><Code>InternalError</Code><Resource>${signedAddress}</Resource><SignatureProvided>${url.searchParams.get("X-Amz-Signature")}</SignatureProvided></Error>`,
-          );
-        }
-        const sql = Buffer.from(behavior.sql, "utf8");
-        response.writeHead(200, {
-          "content-type": "application/octet-stream",
-          ...(behavior.withoutLength
-            ? { "transfer-encoding": "chunked" }
-            : { "content-length": String(sql.length) }),
-        });
-        return response.end(sql);
+        response.writeHead(200, { "content-type": "application/octet-stream" });
+        return response.end(behavior.sql);
       }
 
       const objectsOf =
@@ -219,18 +181,15 @@ export const startFakeCloudflare = async (token: string) => {
 
   return {
     apiUrl: `${origin}/client/v4`,
-    // Sets what exports do from here on, and forgets the calls and the downloads so far.
+    // Sets what exports do from here on, and forgets the calls so far.
     exportsWill: (next: ExportBehavior) => {
       behavior = next;
       running = undefined;
       signedAddress = undefined;
       calls.length = 0;
-      downloads = 0;
     },
     // Every call for an export since `exportsWill`, in order.
     calls: calls as ReadonlyArray<(typeof calls)[number]>,
-    // How many times the signed address was read since `exportsWill`.
-    downloads: () => downloads,
     // Sets what the bucket holds and does from here on, and forgets the buckets asked for.
     bucketWill: (next: BucketBehavior) => {
       bucket = next;
@@ -238,8 +197,6 @@ export const startFakeCloudflare = async (token: string) => {
     },
     // The name of the bucket each call to R2 was for, since `bucketWill`.
     buckets: buckets as ReadonlyArray<string>,
-    // The signed address the last finished export handed back.
-    signedAddress: () => signedAddress,
     close,
   };
 };

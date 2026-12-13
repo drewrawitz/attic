@@ -1,7 +1,7 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import type { WorkerEnv } from "../../../alchemy.run.ts";
+import { fileSweep } from "./file-sweep.ts";
 import { mcp } from "./mcp.ts";
-import { nightly } from "./nightly.ts";
 import { isDocumentPath, openDocument } from "./open-document.ts";
 import { overLimit } from "./rate-limit.ts";
 import { AUTHORIZE_PATH, MCP_PATH, REGISTER_PATH, TOKEN_PATH } from "./routes.ts";
@@ -62,8 +62,7 @@ export default {
     // request keeps two providers from sharing one set.
     return providerFor(url.origin).fetch(request, { ...env }, ctx);
   },
-  // The nightly run, which the Cron Trigger in alchemy.run.ts fires.
   async scheduled(_controller, env): Promise<void> {
-    await nightly(env);
+    await fileSweep(env);
   },
 } satisfies ExportedHandler<WorkerEnv>;

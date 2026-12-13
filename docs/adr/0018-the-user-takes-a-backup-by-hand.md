@@ -1,5 +1,7 @@
 # The User takes a backup by hand, of the database and the files
 
+**[ADR 0019](0019-backups-are-manual-only.md) later removed the option to run a nightly backup.**
+
 ADR 0016 set up a nightly backup that the Worker pushes to a bucket at another provider. It is still off: it needs that provider, a second Cloudflare token, and a Cron Trigger. And it covers the database alone, since the copy of the files (issue 60) was closed as not planned. So nothing copies the Receipts and photos in R2 anywhere.
 
 Attic is not changed every day. A User who records a repair or files a Receipt now and then needs a backup after they do, not one every night. `vp run backup` takes one when they ask:
@@ -25,7 +27,7 @@ Attic is not changed every day. A User who records a repair or files a Receipt n
 - A backup is only as fresh as the last time the User took one. Nothing reminds them.
 - An export blocks the database's other requests while it runs, for a moment at this size. A client that calls Attic then waits.
 - The command reads every file every time. That is about 60 MB today, and the run takes seconds. If the bucket grows to where that is too slow, it can skip files that an earlier zip holds already.
-- A backup is only as good as the restore that was run from it, and none has been run from a zip yet. That is a follow-up to issue 61.
+- A backup is only as good as the restore that was run from it, and none has been run from a zip yet (issue 95).
 - Without `ATTIC_BACKUP_RECIPIENT`, the zip is not encrypted. It holds the User's Receipts and the details of their home, so it is then as safe as the folder it is in and the account that folder syncs to. The command says so after every backup it does not encrypt.
 - The zip is made in a temporary folder only the User can read, and removed once it is encrypted into the folder. An unencrypted copy never reaches the folder a sync client watches.
 - A lost private key loses every backup encrypted to it. It has to be kept where the User keeps what they cannot lose, and a new key pair only covers the backups after it.
