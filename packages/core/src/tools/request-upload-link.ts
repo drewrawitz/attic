@@ -34,7 +34,9 @@ A shell client with the originals can POST one file at a time to the link: the b
 
 The link works for ${SIGNED_FOR_MINUTES} minutes. Nothing is saved until a file arrives: the Document is made then, as one Change, and a Vendor that is not there yet is made with it. The same file sent twice is stored once, and its Document is attached to the records of both. What the second call says that the Document does not say yet, such as its \`text\`, is filled in, and nothing it says already is changed.
 
-\`attach_to\` names each record by its type and id, as search and get_record give them, and each one has to be there. A Document is at the Property given, or at the one Current property. When there is not exactly one Current property, a Document attached to a record is at no Property, and one attached to nothing has to say which.
+\`attach_to\` names each existing record by type and id. After log_visit, attach a plate photo to its Order and a menu page to every Order it shows, so it stays with that meal's wording and price. Use a Dish for a menu entry without an Order. Attach general photos and the optional Receipt to the Visit. Give the Receipt total if known. No tax or tip breakdown is needed. For dining alone, omit \`property\` and \`vendor\`: a Restaurant is not a Vendor.
+
+A household Document is at the Property given, or at the one Current property. When there is not exactly one Current property, a Document attached to a record is at no Property, and one attached to nothing has to say which.
 
 What comes back is the link, when it runs out, the Property, and what the Document will be attached to, by name.`;
 
@@ -79,7 +81,7 @@ const FIELDS = {
   ),
   property: optional(
     nameText(
-      "The Property the Document is at, by its id or its name. Leave it out for the one Current property.",
+      "The Property by id or name. Defaults to the Current property for household files. Omit for dining alone.",
     ),
   ),
 };
@@ -138,9 +140,26 @@ export const requestUploadLink = defineTool({
             });
           }
 
-          // With not exactly one Current property, a Document on a record is at no Property, as
-          // Work on Items is.
-          const property = yield* orAtNoProperty(propertyFor(given), given, attached.length > 0);
+          const diningOnly =
+            attached.length > 0 &&
+            attached.every(({ type }) => type === "dish" || type === "order" || type === "visit");
+          if (diningOnly && (given !== undefined || file.vendor !== undefined)) {
+            return yield* new ToolError({
+              message:
+                "Leave out property and vendor for dining. The Visit identifies the Restaurant.",
+            });
+          }
+          if (
+            kind === "receipt" &&
+            attached.some(({ type }) => type === "dish" || type === "order")
+          ) {
+            return yield* new ToolError({
+              message: "Attach a meal Receipt to the Visit, not a Dish or Order.",
+            });
+          }
+          const property = diningOnly
+            ? null
+            : yield* orAtNoProperty(propertyFor(given), given, attached.length > 0);
 
           const request = {
             title,

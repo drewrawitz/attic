@@ -5,6 +5,7 @@ import { dishesFor, dishFields, planDish } from "../dish.ts";
 import { familyFor, familyMemberIds } from "../family-member.ts";
 import { inCents } from "../money.ts";
 import { branchAt } from "../restaurant.ts";
+import { reviews, reviewsFor } from "../review.ts";
 import {
   columnsToSet,
   dataPatch,
@@ -30,7 +31,11 @@ import { readRecord } from "./get-record.ts";
 
 const DESCRIPTION = `Logs one meal in one undoable Change. Give a Restaurant id or its name and street address together. A new branch is created with its first Visit. No lookup or roster is required. Each call without a Visit id adds a meal, even on the same date.
 
+Save the recap first. If the User has originals, use the returned ids in request_upload_link with one files list for menu pages, plates and an optional Receipt. Each upload is a separate Change.
+
 Give one Order per serving. For one shared plate put everyone who shared it in ordered_by. Put someone who only tried a bite in tasted_by instead. Use Family member ids or "I" for the User. Keep future ideas only in notes, for example "I want the ravioli next time because I liked the sauce. Kit wants the bisque."
+
+Put each person's reviews on the Order they tried, including a taste. Use top-level reviews only for explicit opinions of the whole Visit. Record any of rating, observations and repeat independently. Never average scores, infer a score or repeat intent, or turn a Review into a stated taste. The same Family member on the same Order or Visit updates just their Review. Omitted Reviews stay.
 
 To correct a Visit, give its id and the id of each Order to correct. A new name selects or creates the Dish at this branch. To correct only the wording, include the current Dish id in dish. Entries without ids add Orders. Omitted Orders stay. Leave out a field or send null to keep it. Use clear to empty a field. Returns the Change id, the Visit as get_record shows it and Order and Dish ids in input order.`;
 
@@ -55,6 +60,7 @@ const Order = Schema.Struct({
   ),
   ordered_by: familyMemberIds("ordered or shared this serving"),
   tasted_by: familyMemberIds("only tasted this serving"),
+  reviews,
   clear: optional(Schema.Array(Schema.Literals(["name", "description", "price", "modifications"]))),
 });
 type Order = typeof Order.Type;
@@ -101,7 +107,8 @@ const planOrders = Effect.fnUntraced(function* (
   restaurant: string,
   isToday: boolean,
   orders: readonly Order[],
-  resolve: Effect.Success<ReturnType<typeof familyFor>>,
+  { resolve, member }: Effect.Success<ReturnType<typeof familyFor>>,
+  planReviews: Effect.Success<ReturnType<typeof reviewsFor>>["plan"],
 ) {
   const sql = yield* SqlClient.SqlClient;
   const entries = yield* entriesOf<Order>(
@@ -187,6 +194,7 @@ const planOrders = Effect.fnUntraced(function* (
           row,
           ...(ordered_by ? replaceLinks(sql, row, "ordered_by", ordered) : []),
           ...(tasted_by ? replaceLinks(sql, row, "tasted_by", tasted) : []),
+          ...(yield* planReviews(record, member, entry.reviews)),
         ],
       };
     }),
@@ -213,6 +221,7 @@ export const logVisit = defineTool({
     date: optional(partialDate("Meal date. Defaults to today in the configured timezone.")),
     kind: optional(Schema.Literals(["dine_in", "takeout"])),
     attendees: familyMemberIds("were present, whether or not they ordered"),
+    reviews,
     notes: optional(
       Schema.String.annotate({
         description:
@@ -230,6 +239,7 @@ export const logVisit = defineTool({
     confirm_distinct = false,
     attendees,
     orders = [],
+    reviews: overall = [],
     data,
     clear,
     ...given
@@ -250,8 +260,14 @@ export const logVisit = defineTool({
       const row = was
         ? updateRow(sql, visit, columns, data)
         : insertRow(sql, visit, { restaurant_id: branch.id, date, ...columns }, data);
-      const resolve = yield* familyFor(
+      const { members, plan } = yield* reviewsFor(
+        id,
+        orders.flatMap((order) => order.id ?? []),
+        [...overall, ...orders.flatMap((order) => order.reviews ?? [])],
+      );
+      const family = yield* familyFor(
         [
+          ...members,
           ...(attendees ?? []),
           ...orders.flatMap(({ ordered_by = [], tasted_by = [] }) => [...ordered_by, ...tasted_by]),
         ],
@@ -260,13 +276,14 @@ export const logVisit = defineTool({
       const attendance =
         attendees === undefined
           ? []
-          : replaceLinks(sql, row, "attendees", yield* resolve(attendees));
-      const planned = yield* planOrders(visit.id, branch.id, date === now, orders, resolve);
+          : replaceLinks(sql, row, "attendees", yield* family.resolve(attendees));
+      const planned = yield* planOrders(visit.id, branch.id, date === now, orders, family, plan);
       const reply = yield* runSave([
         ...branch.steps,
         row,
         ...attendance,
         ...planned.flatMap(({ steps }) => steps),
+        ...(yield* plan(visit, family.member, overall)),
       ]);
       return {
         ...reply,

@@ -12,7 +12,9 @@ const asClient = asClientWith(
     `DELETE FROM changes WHERE id IN (
      SELECT change_id FROM change_records
       WHERE json_extract(coalesce(after, before), '$.name') ${OURS}
+         OR json_extract(coalesce(after, before), '$.family_member_id') IN (SELECT id FROM family_members WHERE name ${OURS})
          OR json_extract(coalesce(after, before), '$.notes') ${OURS})`,
+    `DELETE FROM reviews WHERE family_member_id IN (SELECT id FROM family_members WHERE name ${OURS})`,
     `DELETE FROM orders WHERE visit_id IN (SELECT id FROM visits WHERE notes ${OURS})`,
     `DELETE FROM visits WHERE notes ${OURS}`,
     `DELETE FROM dishes WHERE name ${OURS}`,
@@ -360,6 +362,160 @@ test(
       expect((yield* call("get_record", branch)).refused).toContain("no Restaurant");
       expect((yield* call("undo", { change_id: undone.change_id })).put_back).toHaveLength(102);
       expect(yield* call("get_record", visit)).toMatchObject({ notes, orders: record.orders });
+    }),
+  ),
+);
+
+test(
+  "one D1 recap keeps each person's Review on the serving or Visit through correction, deletion and undo",
+  asClient((call) =>
+    Effect.gen(function* () {
+      yield* householdCommand("remove");
+      const max = yield* call("save_family_member", {
+        name: "Testplate Max",
+        is_user: true,
+        data: { dining: { likes: { herbs: "fresh" } } },
+      });
+      const user = made(max);
+      const kit = made(yield* call("save_family_member", { name: "Testplate Kit" }));
+      const notes = "Testplate dinner. I want the ravioli next time because I loved my taste.";
+      const recap = {
+        restaurant: north,
+        notes,
+        orders: [
+          {
+            name: "Testplate Salmon",
+            ordered_by: ["I"],
+            reviews: [{ family_member: "I", rating: 3.4, observations: "a little dry" }],
+          },
+          {
+            name: "Testplate Ravioli",
+            ordered_by: [kit],
+            tasted_by: ["I"],
+            reviews: [{ family_member: "I", observations: "loved it" }],
+          },
+          {
+            name: "Testplate Calamari",
+            ordered_by: ["I", kit],
+            reviews: [
+              { family_member: "I", rating: 4.5 },
+              { family_member: kit, rating: 3.5 },
+            ],
+          },
+        ],
+        reviews: [{ family_member: "I", rating: 5, repeat: "no" }],
+      };
+      for (const rating of [0.9, 3.41, 5.1]) {
+        const bad = yield* call("log_visit", {
+          ...recap,
+          reviews: [
+            { family_member: kit, rating: 1 },
+            { family_member: "I", rating },
+          ],
+        });
+        expect(bad.refused).toContain("reviews.1.rating");
+      }
+      expect(
+        (yield* call("search", {
+          words: "Testplate",
+          types: ["restaurant", "visit", "dish", "order", "review"],
+        })).results,
+      ).toEqual([]);
+      const saved = yield* call("log_visit", recap);
+      expect(saved.created).toHaveLength(13);
+      const record = saved.record as Fields;
+      const visit = { type: "visit", id: record.id };
+      const [salmon, ravioli, calamari] = saved.orders as { id: string }[];
+      const mine = { family_member_id: user, family_member: "Testplate Max" };
+      expect(record.reviews).toMatchObject([{ ...mine, rating: 5, repeat: "no" }]);
+      expect(record.orders).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: salmon.id,
+            reviews: [
+              expect.objectContaining({
+                ...mine,
+                rating: 3.4,
+                observations: "a little dry",
+                repeat: null,
+              }),
+            ],
+          }),
+          expect.objectContaining({
+            id: ravioli.id,
+            tasted_by: [{ id: user, name: mine.family_member }],
+            reviews: [
+              expect.objectContaining({
+                ...mine,
+                observations: "loved it",
+                rating: null,
+                repeat: null,
+              }),
+            ],
+          }),
+        ]),
+      );
+      const order = { type: "order", id: calamari.id };
+      const shared = yield* call("get_record", order);
+      expect(shared.reviews).toMatchObject([
+        { family_member_id: kit, rating: 3.5 },
+        { ...mine, rating: 4.5 },
+      ]);
+      const [theirs, ours] = shared.reviews as { id: string }[];
+      const review = { type: "review", id: ours.id };
+      expect(yield* call("get_record", review)).toMatchObject({
+        ...mine,
+        order_id: order.id,
+        visit_id: null,
+        changes: [{ id: saved.change_id }],
+      });
+      expect(
+        (yield* call("search", { words: "Max loved", types: ["review"] })).results,
+      ).toMatchObject([{ ...mine, order_id: ravioli.id, matched: { observations: "loved it" } }]);
+      yield* householdCommand("load");
+      expect(
+        (yield* call("search", { words: "loved", property: "Maple Street house" })).results,
+      ).toEqual([]);
+      expect((yield* call("search", { words: "fridge", types: ["item"] })).results).toMatchObject([
+        { id: "seed-item-fridge" },
+      ]);
+      const edit = yield* call("log_visit", {
+        id: record.id,
+        orders: [{ id: order.id, reviews: [{ family_member: user, rating: 1 }] }],
+      });
+      expect((yield* call("get_record", order)).reviews).toMatchObject([
+        theirs,
+        { id: ours.id, rating: 1 },
+      ]);
+      yield* call("undo", { change_id: edit.change_id });
+      expect((yield* call("get_record", order)).reviews).toEqual(shared.reviews);
+      for (const [target, count] of [
+        [review, 1],
+        [order, 3],
+        [visit, 9],
+      ] as const) {
+        const deleted = yield* call("delete_record", target);
+        expect(deleted.removed).toHaveLength(count);
+        expect((yield* call("get_record", review)).refused).toContain("no Review");
+        expect((yield* call("undo", { change_id: deleted.change_id })).put_back).toHaveLength(
+          count,
+        );
+        expect(yield* call("get_record", visit)).toMatchObject({
+          notes,
+          orders: record.orders,
+          reviews: record.reviews,
+        });
+      }
+      const undone = yield* call("undo", { change_id: saved.change_id });
+      expect(undone.taken_out).toHaveLength(13);
+      expect((yield* call("get_record", review)).refused).toContain("no Review");
+      expect((yield* call("undo", { change_id: undone.change_id })).put_back).toHaveLength(13);
+      expect(yield* call("get_record", visit)).toMatchObject({
+        notes,
+        orders: record.orders,
+        reviews: record.reviews,
+      });
+      expect(yield* call("get_record", { type: "family_member", id: user })).toEqual(max.record);
     }),
   ),
 );

@@ -61,6 +61,178 @@ const plate = { name: "Calamari", description: "  Crispy,\n  with lemon. ", pric
 const kit = { id: "kit", name: "Kit" };
 const user = { id: "user", name: "Max" };
 
+it.effect("each rating is optional and exact to a tenth on either kind of Review", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* family;
+    const attempt = (rating: unknown, overall: boolean) => {
+      const reviews = [
+        { family_member: "kit", repeat: "maybe" },
+        { family_member: "me", rating },
+      ];
+      return log({
+        restaurant,
+        orders: [plate, { name: "Tea", ...(!overall && { reviews }) }],
+        ...(overall && { reviews }),
+      });
+    };
+    for (const rating of [0.9, 3.41, 3.4000000000000004, 5.1, Infinity, NaN, "3.4"]) {
+      expect((yield* attempt(rating, false)).refused).toContain("orders.1.reviews.1.rating");
+      expect((yield* attempt(rating, true)).refused).toContain("reviews.1.rating");
+    }
+    const invalid = yield* log({
+      restaurant,
+      orders: [
+        plate,
+        {
+          name: "Tea",
+          reviews: [
+            { family_member: "I", rating: 4 },
+            { family_member: "user", rating: 1 },
+            { family_member: "unknown", repeat: "no" },
+            { family_member: "kit" },
+          ],
+        },
+      ],
+    });
+    expect(invalid.refused).toContain("orders.1");
+    expect(invalid.refused).toMatch(/reviews\.1:.*Max.*Tea/);
+    expect(invalid.refused).toMatch(/reviews\.2:.*unknown/);
+    expect(invalid.refused).toMatch(/reviews\.3:.*rating.*Kit/);
+    expect(
+      (yield* log({ restaurant, reviews: [{ family_member: "I", score: 5 }] })).refused,
+    ).toContain("reviews.0.score");
+    expect(
+      (yield* log({ restaurant, reviews: [{ family_member: "I", observations: "  " }] })).refused,
+    ).toContain("observations");
+    for (const table of ["restaurants", "visits", "dishes", "orders", "reviews", "changes"]) {
+      expect(yield* sql`SELECT * FROM ${sql(table)}`).toEqual([]);
+    }
+    for (const rating of [1, 3.4, 5]) {
+      const reviews = [
+        { family_member_id: "kit", repeat: "maybe", rating: null },
+        { family_member_id: "user", rating, repeat: null },
+      ];
+      expect((yield* attempt(rating, false)).record).toMatchObject({
+        reviews: [],
+        orders: [{ reviews: [] }, { reviews }],
+      });
+      expect((yield* attempt(rating, true)).record).toMatchObject({
+        reviews,
+        orders: [{ reviews: [] }, { reviews: [] }],
+      });
+    }
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect(
+  "corrections preserve the other reviewer, other servings, later meals and stated tastes",
+  () =>
+    Effect.gen(function* () {
+      yield* family;
+      const before = yield* get("family_member", "user");
+      const observations = '  Loved it!\n"Extra crispy"  ';
+      const shared = {
+        ...plate,
+        ordered_by: ["I", "kit"],
+        reviews: [
+          { family_member: "I", observations, rating: 5, repeat: "no" },
+          { family_member: "kit", rating: 3.5 },
+        ],
+      };
+      const original = yield* log({
+        restaurant,
+        orders: [shared, shared],
+        reviews: [{ family_member: "guest", repeat: "yes" }],
+      });
+      const id = "id-0002";
+      const [first, second] = original.orders as { id: string }[];
+      const later = yield* log({ restaurant, orders: [shared] });
+      const one = yield* get("order", first.id);
+      const [other, mine] = one.reviews as { id: string }[];
+      const correct = (review: object) =>
+        log({ id, orders: [{ id: first.id, reviews: [review] }] });
+      expect(
+        (yield* correct({ id: other.id, family_member: "me", repeat: "yes" })).refused,
+      ).toContain("Kit");
+      expect((yield* log({ id, reviews: [{ id: mine.id, rating: 4 }] })).refused).toContain(
+        first.id,
+      );
+      expect((yield* correct({ id: "missing", rating: 4 })).refused).toContain("no Review");
+      expect((yield* correct({ id: mine.id, rating: 4, clear: ["rating"] })).refused).toContain(
+        "both",
+      );
+      expect((yield* correct({ id: other.id, clear: ["rating"] })).refused).toContain(
+        "delete_record",
+      );
+      expect(yield* get("order", first.id)).toEqual(one);
+      const edit = yield* correct({
+        family_member: "user",
+        observations: null,
+        rating: 4.5,
+        clear: ["repeat"],
+      });
+      expect(edit.created).toEqual([]);
+      expect(edit.record).toMatchObject({
+        reviews: [{ family_member: "Sam", repeat: "yes", rating: null }],
+        orders: [
+          {
+            id: first.id,
+            reviews: [
+              other,
+              { id: mine.id, family_member: "Max", rating: 4.5, observations, repeat: null },
+            ],
+          },
+          { id: second.id, reviews: [{ rating: 3.5 }, { rating: 5, repeat: "no" }] },
+        ],
+      });
+      const byId = yield* correct({ id: mine.id, repeat: "maybe" });
+      expect(yield* get("review", mine.id)).toMatchObject({
+        order_id: first.id,
+        visit_id: null,
+        family_member_id: "user",
+        repeat: "maybe",
+        changes: [{ id: byId.change_id }, { id: edit.change_id }, { id: original.change_id }],
+      });
+      yield* reverse(byId.change_id);
+      yield* reverse(edit.change_id);
+      expect((yield* get("order", first.id)).reviews).toEqual(one.reviews);
+      expect(yield* get("visit", (later.record as { id: string }).id)).toEqual(later.record);
+      expect(yield* get("family_member", "user")).toEqual(before);
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect(
+  "a Review protects its Family member and undo refuses a missing target or a second Review",
+  () =>
+    Effect.gen(function* () {
+      yield* family;
+      const reviews = [{ family_member: "I", observations: "loved it" }];
+      const saved = yield* log({ restaurant, orders: [{ ...plate, reviews }], reviews });
+      const id = "id-0002";
+      const [order] = saved.orders as { id: string }[];
+      for (const target of ["visit", "order"]) {
+        const targetId = target === "visit" ? id : order.id;
+        const [review] = (yield* get(target, targetId)).reviews as { id: string }[];
+        expect((yield* remove("family_member", "user")).refused).toContain(review.id);
+        const deleted = yield* remove("review", review.id);
+        expect(deleted.removed).toEqual([{ type: "review", id: review.id, name: "Max" }]);
+        const gone = yield* remove(target, targetId);
+        expect((yield* reverse(deleted.change_id)).refused).toContain(targetId);
+        yield* reverse(gone.change_id);
+        const other = yield* log(
+          target === "visit" ? { id, reviews } : { id, orders: [{ id: order.id, reviews }] },
+        );
+        const conflict = yield* reverse(deleted.change_id);
+        expect(conflict.refused).toContain(review.id);
+        expect(conflict.refused).toContain((other.created as { id: string }[])[0].id);
+        yield* reverse(other.change_id);
+        expect((yield* reverse(deleted.change_id)).put_back).toEqual(deleted.removed);
+      }
+      expect((yield* reverse(saved.change_id)).taken_out).toHaveLength(6);
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
 it.effect("one recap keeps the shared plate, two servings, a taste and future ideas distinct", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

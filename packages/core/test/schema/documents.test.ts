@@ -1,7 +1,42 @@
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
-import { checkList, refusal, TestDatabase } from "../TestDatabase.ts";
+import { DatabaseSync } from "node:sqlite";
+import { checkList, migrations, refusal, TestDatabase } from "../TestDatabase.ts";
+
+it("upgrading a household keeps every Document link, the lookup index and the constraints", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(migrations[0]!);
+    db.exec(`INSERT INTO documents (id, r2_key, sha256, mime_type) VALUES
+      ('one', 'a', 'a', 'image/png'), ('two', 'b', 'b', 'image/png');
+      INSERT INTO document_links VALUES ('two', 'item', 'same')`);
+    for (const type of ["work", "item", "vendor", "property", "space", "project"]) {
+      db.prepare("INSERT INTO document_links VALUES ('one', ?, 'same')").run(type);
+    }
+    const links = () =>
+      db
+        .prepare(`SELECT * FROM document_links INDEXED BY document_links_entity
+                                     ORDER BY entity_type, entity_id, document_id`)
+        .all();
+    const before = links();
+    for (const migration of migrations.slice(1)) db.exec(migration);
+    expect(links()).toEqual(before);
+    expect(() => db.exec("INSERT INTO document_links VALUES ('one', 'work', 'same')")).toThrow(
+      /UNIQUE/,
+    );
+    expect(() => db.exec("INSERT INTO document_links VALUES ('one', 'restaurant', 'new')")).toThrow(
+      /CHECK/,
+    );
+    expect(() => db.exec("INSERT INTO document_links VALUES ('none', 'visit', 'new')")).toThrow(
+      /FOREIGN KEY/,
+    );
+    db.exec("DELETE FROM documents WHERE id = 'one'");
+    expect(links()).toEqual([{ document_id: "two", entity_type: "item", entity_id: "same" }]);
+  } finally {
+    db.close();
+  }
+});
 
 it.effect("a Document's kind is photo, receipt, quote, manual, warranty, or other", () =>
   Effect.gen(function* () {

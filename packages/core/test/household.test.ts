@@ -38,6 +38,7 @@ it.effect("loading the made-up household and then removing it leaves every table
       "order_tasters",
       "orders",
       "restaurants",
+      "reviews",
       "space_family_members",
       "upload_requests",
       "visit_attendees",

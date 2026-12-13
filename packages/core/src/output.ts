@@ -20,6 +20,7 @@ const JSON_COLUMNS = new Set([
   "dishes",
   "visits",
   "orders",
+  "reviews",
   "attendees",
   "ordered_by",
   "tasted_by",

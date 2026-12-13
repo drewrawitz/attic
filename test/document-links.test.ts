@@ -14,7 +14,7 @@ import {
   ulidTime,
 } from "./support/files.ts";
 import { SIGNING_KEY, stack, test } from "./support/harness.ts";
-import { asClientWith, type Call, type Fields } from "./support/household.ts";
+import { asClientWith, householdCommand, type Call, type Fields } from "./support/household.ts";
 
 // The links request_upload_link and get_document_link make, tried through the real Worker: the
 // upload page, a file posted to it, what local R2 holds then, and the file opened again. What a
@@ -31,8 +31,15 @@ const cleanUp = onDatabase(
   `DELETE FROM changes WHERE id IN (
      SELECT change_id FROM change_records
       WHERE coalesce(json_extract(coalesce(after, before), '$.title'),
-                     json_extract(coalesce(after, before), '$.name')) ${OURS})`,
+                     json_extract(coalesce(after, before), '$.name'),
+                     json_extract(coalesce(after, before), '$.notes')) ${OURS})`,
   `DELETE FROM documents WHERE title ${OURS}`,
+  `DELETE FROM reviews WHERE family_member_id IN (SELECT id FROM family_members WHERE name ${OURS})`,
+  `DELETE FROM family_members WHERE name ${OURS}`,
+  `DELETE FROM orders WHERE visit_id IN (SELECT id FROM visits WHERE notes ${OURS})`,
+  `DELETE FROM visits WHERE notes ${OURS}`,
+  `DELETE FROM dishes WHERE name ${OURS}`,
+  `DELETE FROM restaurants WHERE name ${OURS}`,
   `DELETE FROM vendors WHERE name ${OURS}`,
   `DELETE FROM upload_requests WHERE coalesce(json_extract(request, '$.title'),
                                                json_extract(request, '$.files[0].title')) ${OURS}`,
@@ -299,6 +306,200 @@ test(
       expect(yield* documentNamed(call, "Upload test Fridge sticker")).toEqual([]);
       expect(yield* keysSince(since)).toEqual(ids.sort());
     }),
+  ),
+);
+
+test(
+  "one recap link files five originals out of order and undo restores the Visit's share of a menu page",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const gaps = yield* call("gaps", {});
+      const restaurant = { name: "Upload test cafe", address: "Sample plaza" };
+      const member = yield* call("save_family_member", { name: "Upload test diner" });
+      const family_member = (member.record as Fields).id;
+      const salmon = { name: "Upload test salmon", description: "Cedar plank", price: 18.95 };
+      const recap = yield* call("log_visit", {
+        restaurant,
+        date: "2026-05-17",
+        notes: "Upload test lunch",
+        reviews: [{ family_member, repeat: "yes" }],
+        orders: [
+          { ...salmon, reviews: [{ family_member, rating: 3.4 }] },
+          { name: "Upload test ravioli" },
+        ],
+      });
+      const visit = { type: "visit", id: (recap.record as Fields).id };
+      const [fish, pasta] = recap.orders as { id: string; dish_id: string }[];
+      const first = { type: "order", id: fish.id };
+      const second = { type: "order", id: pasta.id };
+      const photo = (label: string, ...attach_to: Fields[]) => ({
+        label,
+        title: `Upload test ${label}`,
+        kind: "photo",
+        attach_to,
+      });
+      const files = [
+        { ...photo("Menu page", first, second), text: "Wild fennel" },
+        photo("Menu special", second),
+        photo("Plate of salmon", first),
+        photo("Plate of ravioli", second),
+        { ...photo("Receipt", visit), kind: "receipt", total: 43.21 },
+      ];
+      const asked = yield* call("request_upload_link", { files });
+      const link = asked.link as string;
+      expect(asked.files).toMatchObject(
+        files.map(({ label }, entry) => ({ label, entry, property: null })),
+      );
+      const page = (yield* opened(link)).body.toString();
+      expect(page).toContain("Order &quot;Upload test salmon&quot;");
+      expect(page).toContain("Visit &quot;2026-05-17&quot;");
+      expect(yield* call("get_record", visit)).toEqual(recap.record);
+      expect(yield* call("gaps", {})).toEqual(gaps);
+
+      const bytes = files.map(({ label }) => aFile(`${String(visit.id)} ${label}`));
+      const ids: string[] = [];
+      const changes = new Set([recap.change_id]);
+      for (const entry of [4, 2, 0, 3, 1]) {
+        const posted = yield* Effect.promise(() =>
+          posting(link, bytes[entry], { "x-upload-entry": String(entry) }),
+        );
+        expect(posted.status).toBe(200);
+        const id = posted.body.document_id as string;
+        ids[entry] = id;
+        changes.add(posted.body.change_id);
+        const expected = files[entry];
+        expect(yield* call("get_record", { type: "document", id })).toMatchObject({
+          title: expected.title,
+          kind: expected.kind,
+          property_id: null,
+          vendor_id: null,
+          attached_to: expected.attach_to,
+          total: entry === 4 ? 43.21 : null,
+          changes: [{ id: posted.body.change_id, tool: "request_upload_link" }],
+        });
+        expect((yield* opened(yield* opening(call, id))).body).toEqual(bytes[entry]);
+      }
+      expect(changes.size).toBe(6);
+      expect((yield* call("undo", { change_id: recap.change_id })).refused).toContain(ids[4]);
+      const shared = { type: "document", id: ids[0] };
+      const found = yield* call("search", { words: "fennel", types: ["document", "order"] });
+      expect(found.results).toMatchObject([
+        { ...shared, attached_to: [first, second] },
+        { type: "order", matched: { documents: [{ id: shared.id }] } },
+        { type: "order", matched: { documents: [{ id: shared.id }] } },
+      ]);
+      expect(yield* call("search", { words: "fennel", property: "Maple Street house" })).toEqual({
+        results: [],
+      });
+      yield* call("save_dish", { id: fish.dish_id, name: "Upload test trout", price: 27 });
+      expect(yield* call("get_record", shared)).toMatchObject({
+        attached_to: [{ ...first, name: salmon.name }, second],
+      });
+      expect(yield* call("get_record", first)).toMatchObject({
+        ...salmon,
+        dish: "Upload test trout",
+        documents: [{ id: ids[0] }, { id: ids[2] }],
+      });
+      const meal = yield* call("get_record", visit);
+      expect(meal).toMatchObject({
+        documents: [{ id: ids[4], total: 43.21 }],
+        reviews: [{ family_member_id: family_member, repeat: "yes", rating: null }],
+        orders: [
+          {
+            ...salmon,
+            documents: [{ id: ids[0] }, { id: ids[2] }],
+            reviews: [{ family_member_id: family_member, rating: 3.4 }],
+          },
+          { id: pasta.id, documents: [{ id: ids[0] }, { id: ids[1] }, { id: ids[3] }] },
+        ],
+      });
+
+      const other = yield* call("log_visit", {
+        restaurant,
+        date: "2025",
+        notes: "Upload test dinner",
+        orders: [{ dish: fish.dish_id }],
+      });
+      const otherVisit = { type: "visit", id: (other.record as Fields).id };
+      const third = { type: "order", id: (other.orders as Fields[])[0].id };
+      expect(
+        yield* stored(call, bytes[0], {
+          title: "Upload test menu again",
+          kind: "photo",
+          attach_to: [third],
+        }),
+      ).toBe(shared.id);
+      const dinner = yield* call("get_record", otherVisit);
+      expect(dinner).toMatchObject({
+        documents: [],
+        orders: [{ name: null, documents: [{ id: shared.id }] }],
+      });
+      const deleted = yield* call("delete_record", visit);
+      expect(deleted.removed).toHaveLength(9);
+      expect(deleted.updated).toMatchObject([shared]);
+      expect((yield* call("get_document_link", { id: ids[4] })).refused).toContain("no Document");
+      expect(yield* call("get_record", shared)).toMatchObject({
+        attached_to: [{ ...third, name: "Upload test trout" }],
+      });
+      expect(yield* call("get_record", otherVisit)).toEqual(dinner);
+      expect(yield* call("undo", { change_id: deleted.change_id })).toMatchObject({
+        restored: [shared],
+      });
+      expect(yield* call("get_record", visit)).toMatchObject({
+        documents: meal.documents,
+        reviews: meal.reviews,
+        orders: meal.orders,
+      });
+      expect(yield* call("get_record", otherVisit)).toEqual(dinner);
+      expect((yield* call("get_record", shared)).attached_to).toMatchObject([first, second, third]);
+      expect((yield* opened(yield* opening(call, ids[4]))).body).toEqual(bytes[4]);
+      const fridge = { type: "item", id: "seed-item-fridge" };
+      const itemFile = yield* stored(call, aFile("filter"), {
+        title: "Upload test filter",
+        attach_to: [fridge],
+      });
+      expect(yield* call("get_record", { type: "document", id: itemFile })).toMatchObject({
+        property_id: "seed-property-maple",
+        attached_to: [fridge],
+      });
+    }),
+  ),
+);
+
+test(
+  "without a Property, a menu photo protects a Dish and a Visit needs no files",
+  asClient((call) =>
+    Effect.gen(function* () {
+      yield* householdCommand("remove");
+      const meal = yield* call("log_visit", {
+        restaurant: { name: "Upload test cafe", address: "Sample plaza" },
+        notes: "Upload test snack",
+      });
+      const visit = { type: "visit", id: (meal.record as Fields).id };
+      const saved = yield* call("save_dish", {
+        restaurant: (meal.record as Fields).restaurant_id,
+        name: "Upload test bisque",
+      });
+      const dish = { type: "dish", id: (saved.record as Fields).id };
+      const id = yield* stored(call, aFile("soup"), {
+        title: "Upload test blackboard",
+        kind: "photo",
+        attach_to: [dish],
+      });
+      expect(yield* call("get_record", dish)).toMatchObject({ documents: [{ id }] });
+      expect((yield* call("delete_record", dish)).refused).toContain(id);
+      const deleted = yield* call("delete_record", visit);
+      expect(deleted.removed).toMatchObject([visit]);
+      expect(yield* call("undo", { change_id: deleted.change_id })).toMatchObject({
+        put_back: [visit],
+      });
+      expect(yield* call("get_record", visit)).toMatchObject({ documents: [], orders: [] });
+      expect(yield* call("get_record", { type: "document", id })).toMatchObject({
+        property_id: null,
+        vendor_id: null,
+        attached_to: [dish],
+      });
+    }).pipe(Effect.ensuring(Effect.orDie(householdCommand("load")))),
   ),
 );
 

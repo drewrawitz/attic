@@ -54,6 +54,7 @@ test(
                   "dish",
                   "visit",
                   "order",
+                  "review",
                 ],
               },
             }),

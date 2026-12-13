@@ -125,11 +125,12 @@ test(
                 "quote",
                 "work",
                 "note",
-                "document",
                 "restaurant",
                 "dish",
                 "visit",
                 "order",
+                "review",
+                "document",
               ],
             },
             id: text,
@@ -150,7 +151,8 @@ test(
 
     // What the description has to say, because nothing else tells a client.
     for (const said of [
-      "an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, a Family member, a Dish, a Visit, or an Order",
+      "an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, a Family member, a Dish, a Visit, an Order, or a Review",
+      "Reviews go with their Order or Visit.",
       "undo puts back what a Change took out",
       "an Item that was returned or thrown away",
       "An Item that was sold, given away, lost, stolen, or destroyed is not deleted.",
