@@ -31,7 +31,6 @@ it.effect("loading the made-up household and then removing it leaves every table
     expect(untouched).toEqual([
       "change_records",
       "changes",
-      "dish_interests",
       "dishes",
       "family_members",
       "item_owners",

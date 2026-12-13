@@ -18,7 +18,6 @@ const JSON_COLUMNS = new Set([
   "projects",
   "quotes",
   "dishes",
-  "interests",
   "notes",
   "attached_to",
   "changes",

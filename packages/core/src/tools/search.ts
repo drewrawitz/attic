@@ -4,7 +4,6 @@ import { firstPerson } from "../family-member.ts";
 import { notGone } from "../item.ts";
 import { formatJson } from "../output.ts";
 import { propertyNamed } from "../property.ts";
-import { nameOfRow, SHAPES } from "../records.ts";
 import { defineTool, optional, ToolError } from "../tool.ts";
 
 // The types of record that are searched, in the order their results come back.
@@ -19,7 +18,6 @@ const TYPES = [
   "restaurant",
   "family_member",
   "dish",
-  "dish_interest",
 ] as const;
 
 // D1 takes at most five SELECTs in one UNION. Its limits page does not say so: a sixth was turned
@@ -39,7 +37,7 @@ const union = (selects: ReadonlyArray<string>): string => {
 
 // The records that are searched, with what a result says about each one. First the field a
 // result shows the record's name under, and the name itself: an Item's name, the title of Work,
-// the body of a Note. Then its Property, an Item's status, and the date of Work or a request.
+// the body of a Note. Then its Property, an Item's status, and the date of Work.
 const RECORDS = [
   `SELECT 'item', id, 'name', name, property_id, status, NULL FROM items`,
   `SELECT 'work', id, 'title', title, property_id, NULL, date FROM work`,
@@ -51,8 +49,6 @@ const RECORDS = [
   `SELECT 'restaurant', id, 'name', name, NULL, NULL, NULL FROM restaurants`,
   `SELECT 'family_member', id, 'name', name, NULL, NULL, NULL FROM family_members`,
   `SELECT 'dish', id, 'name', name, NULL, NULL, NULL FROM dishes`,
-  `SELECT 'dish_interest', id, 'name', ${nameOfRow(SHAPES.dish_interest, "interest")}, NULL, NULL, requested_on
-     FROM dish_interests AS interest`,
 ];
 
 // A Vendor as another record shows it: its name, and its role when it has one.
@@ -95,12 +91,6 @@ const PIECES = [
   ownFields("dish", "dishes", ["name", "description", "data"]),
   `SELECT 'dish', dish.id, 'restaurant', NULL, branch.name || ' ' || branch.address
      FROM dishes AS dish JOIN restaurants AS branch ON branch.id = dish.restaurant_id`,
-  `SELECT 'dish_interest', interest.id, 'name', NULL, ${nameOfRow(SHAPES.dish_interest, "interest")}
-     FROM dish_interests AS interest`,
-  `SELECT 'dish_interest', interest.id, 'reason', NULL, interest.reason FROM dish_interests AS interest`,
-  `SELECT 'dish_interest', interest.id, 'restaurant', NULL, branch.name || ' ' || branch.address
-     FROM dish_interests AS interest JOIN dishes AS dish ON dish.id = interest.dish_id
-     JOIN restaurants AS branch ON branch.id = dish.restaurant_id`,
   // For "I" alone the only Family member is the User, not everyone with an i in their name.
   `${ownFields("family_member", "family_members", ["name", "data"])} WHERE ?5 IS NULL`,
   `SELECT 'family_member', family_members.id, 'aliases', alias.key, alias.value
@@ -205,7 +195,6 @@ WITH
   )
 SELECT page.position, page.type, page.id, page.name_field, page.property, page.status, page.date,
        restaurant.address, restaurant.name AS restaurant, dish.restaurant_id, member.is_user,
-       interest.dish_id, interest.family_member_id, interest.active,
        iif(length(page.name) > ${EXCERPT},
            substr(page.name, 1, ${EXCERPT}) || '…', page.name) AS name,
        page.field, page.ref, document.title AS document,
@@ -217,8 +206,7 @@ SELECT page.position, page.type, page.id, page.name_field, page.property, page.s
        END AS text
   FROM page
   LEFT JOIN documents AS document ON page.field = 'documents' AND document.id = page.ref
-  LEFT JOIN dish_interests AS interest ON page.type = 'dish_interest' AND interest.id = page.id
-  LEFT JOIN dishes AS dish ON dish.id = CASE page.type WHEN 'dish' THEN page.id ELSE interest.dish_id END
+  LEFT JOIN dishes AS dish ON page.type = 'dish' AND dish.id = page.id
   LEFT JOIN restaurants AS restaurant ON restaurant.id = CASE page.type WHEN 'restaurant' THEN page.id ELSE dish.restaurant_id END
   LEFT JOIN family_members AS member ON page.type = 'family_member' AND member.id = page.id
  WHERE page.position <= ${MOST_RESULTS + 1}
@@ -239,9 +227,6 @@ interface Row {
   readonly is_user: number | null;
   readonly restaurant: string | null;
   readonly restaurant_id: string | null;
-  readonly dish_id: string | null;
-  readonly family_member_id: string | null;
-  readonly active: number | null;
   readonly field: string;
   readonly ref: string | null;
   readonly document: string | null;
@@ -309,7 +294,7 @@ const result = (rows: Arr.NonEmptyReadonlyArray<Row>) => {
     [record.name_field]: record.name,
     property: record.property,
     ...(record.status === null ? {} : { status: record.status }),
-    ...(record.type === "work" && record.date !== null ? { date: record.date } : {}),
+    ...(record.date === null ? {} : { date: record.date }),
     ...(record.type === "restaurant" ? { address: record.address } : {}),
     ...(record.type === "family_member" ? { is_user: record.is_user } : {}),
     ...(record.restaurant_id === null
@@ -319,14 +304,6 @@ const result = (rows: Arr.NonEmptyReadonlyArray<Row>) => {
           restaurant: record.restaurant,
           address: record.address,
         }),
-    ...(record.type === "dish_interest"
-      ? {
-          dish_id: record.dish_id,
-          family_member_id: record.family_member_id,
-          requested_on: record.date,
-          active: record.active,
-        }
-      : {}),
     ...(attached.length > 0 ? { attached_to: attached } : {}),
     ...(Object.keys(matched).length === 0 ? {} : { matched }),
   };
@@ -334,9 +311,9 @@ const result = (rows: Arr.NonEmptyReadonlyArray<Row>) => {
 
 export const search = defineTool({
   name: "search",
-  description: `Finds records by words: Items, Work, Projects, Vendors, Spaces, Notes, Documents, Restaurants, Family members, Dishes and Dish interests. Every word must be somewhere in the record, and the words can be in different places of it: its name or title, its description, its \`data\`, the text of its Documents, or the name of its Category, Space, or Vendor. So \`samsung kitchen\` finds the Samsung fridge in the Kitchen. An Item is found by every Category it sits under, parents included. A Vendor's role counts with its name, so \`plumber\` finds the Work a plumber did. A Note or a Document is also found by the name of what it is attached to. \`data\` is searched as text, keys included, so \`paint\` finds every Space with paint on record. A word matches anywhere in a text, so \`plumb\` finds both plumber and plumbing, and case is ignored for the letters a to z. Give a few words, not a sentence. With no property, every Property is searched, former ones included. Each result has the record's type, id, name or title, and Property. A Note has its body, an Item its status, and Work its date. Work comes newest first by that date as text, so Work dated only 2023 comes after Work dated 2023-06-12. A Note or a Document says what it is attached to. \`matched\` shows where else the words were found. A long text is cut to the part around the first word found in it. Pass a result's type and id to get_record for the whole record. At most ${MOST_RESULTS} records come back, with a note when there were more.
+  description: `Finds records by words: Items, Work, Projects, Vendors, Spaces, Notes, Documents, Restaurants, Family members and Dishes. Every word must be somewhere in the record, and the words can be in different places of it: its name or title, its description, its \`data\`, the text of its Documents, or the name of its Category, Space, or Vendor. So \`samsung kitchen\` finds the Samsung fridge in the Kitchen. An Item is found by every Category it sits under, parents included. A Vendor's role counts with its name, so \`plumber\` finds the Work a plumber did. A Note or a Document is also found by the name of what it is attached to. \`data\` is searched as text, keys included, so \`paint\` finds every Space with paint on record. A word matches anywhere in a text, so \`plumb\` finds both plumber and plumbing, and case is ignored for the letters a to z. Give a few words, not a sentence. With no property, every Property is searched, former ones included. Each result has the record's type, id, name or title, and Property. A Note has its body, an Item its status, and Work its date. Work comes newest first by that date as text, so Work dated only 2023 comes after Work dated 2023-06-12. A Note or a Document says what it is attached to. \`matched\` shows where else the words were found. A long text is cut to the part around the first word found in it. Pass a result's type and id to get_record for the whole record. At most ${MOST_RESULTS} records come back, with a note when there were more.
 
-Look up a Restaurant by name or street address without saving anything. Each branch shows its address. Find a Dish by menu wording or branch and a dish_interest by Dish name, branch, Family member name or reason. A withdrawn request has active: null. Find Family members by name or alias. To find the User, give types ["family_member"] and words "I". Check ambiguous matches with the User. A Property filter excludes Family members and all dining records.
+Look up a Restaurant by name or street address without saving anything. Each branch shows its address. Find a Dish by menu wording or branch. Find Family members by name or alias. To find the User, give types ["family_member"] and words "I". Check ambiguous matches with the User. A Property filter excludes Family members and all dining records.
 
 Pass a Family member's id as \`family_member\` to find Items they own and Spaces they use, with or without words. Use types ["item"] or ["space"] for just one list. Using a Space does not imply owning its Items.`,
   input: Schema.Struct({

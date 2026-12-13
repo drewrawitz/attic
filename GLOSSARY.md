@@ -94,14 +94,10 @@ _Avoid_: Property, Vendor
 Something a Restaurant serves, including a drink or special. Its name, description and menu price belong to that branch.
 _Avoid_: Item, Order
 
-**Dish interest**:
-One Family member's dated request to try a Dish, even before anyone has ordered it. Withdrawing the request keeps its date and reason on record.
-_Avoid_: Order, stated preference
-
 ### Dining (planned)
 
 **Visit**:
-One recorded meal from a Restaurant, including takeout. A plan to eat there does not count.
+One recorded meal from a Restaurant, including takeout. A plan to eat there does not count. Its notes can say who wanted to try what next time and why.
 _Avoid_: Reservation, session
 
 **Order**:

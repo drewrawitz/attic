@@ -19,7 +19,6 @@ export const RECORD_TYPES = [
   "document",
   "restaurant",
   "dish",
-  "dish_interest",
 ] as const;
 
 export type RecordType = (typeof RECORD_TYPES)[number];
@@ -130,7 +129,7 @@ export interface RecordShape {
    * Two Documents can have one title, so an error that says one would have the other's name
    * would be wrong.
    */
-  readonly uniqueHolds?: "file" | "name and address" | "active request";
+  readonly uniqueHolds?: "file" | "name and address";
   /** A separate UNIQUE column that only one row may set. Other rows leave it null. */
   readonly uniqueFlag?: string;
 }
@@ -395,25 +394,6 @@ export const SHAPES = {
     namedBy: "name",
     pointerColumns: { restaurant_id: "restaurant" },
     unique: ["restaurant_id", "name"],
-  },
-  dish_interest: {
-    table: "dish_interests",
-    columns: [
-      "id",
-      "dish_id",
-      "family_member_id",
-      "requested_on",
-      "reason",
-      "active",
-      "data",
-      "created_at",
-      "updated_at",
-    ],
-    links: [],
-    namedBy: { columns: ["family_member_id", "dish_id"], between: " for " },
-    pointerColumns: { dish_id: "dish", family_member_id: "family_member" },
-    unique: ["dish_id", "family_member_id", "active"],
-    uniqueHolds: "active request",
   },
 } as const satisfies Readonly<Record<RecordType, RecordShape>>;
 

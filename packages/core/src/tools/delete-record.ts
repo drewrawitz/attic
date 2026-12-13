@@ -28,9 +28,9 @@ import { compact, jsonRows, rowsIn } from "../sql.ts";
 import { defineTool, noRecord, optional, ToolError, type ToolAnnotations } from "../tool.ts";
 import { stepsAbout, Write, type Step } from "../write.ts";
 
-const DESCRIPTION = `Deletes one record, by its type and its id: an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, a Family member, a Dish, or a Dish interest. Deleting is an ordinary part of keeping the record right. Every delete is a Change, and undo puts back what a Change took out, so a delete made by mistake is undone with the \`change_id\` this returns.
+const DESCRIPTION = `Deletes one record, by its type and its id: an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, a Family member, or a Dish. Deleting is an ordinary part of keeping the record right. Every delete is a Change, and undo puts back what a Change took out, so a delete made by mistake is undone with the \`change_id\` this returns.
 
-A Restaurant, a Family member or a Dish that another record uses cannot be deleted. That includes a withdrawn Dish interest. Delete a mistaken request by its dish_interest id. To withdraw it and keep its history, use save_dish instead.
+A Restaurant cannot be deleted while it has Dishes.
 
 Delete a record that should not be there: one made by mistake, a duplicate, or an Item that was returned or thrown away. An Item that was sold, given away, lost, stolen, or destroyed is not deleted. It is kept for its money trail, so give it that \`status\` with save_item instead. An Item that was replaced, such as the old dishwasher, is deleted, and the Work done on it stays as the history of the Property.
 
@@ -70,9 +70,8 @@ type Replaceable = (typeof REPLACEABLE)[number];
 const takesReplacement = (type: RecordType): type is Replaceable =>
   REPLACEABLE.some((replaceable) => replaceable === type);
 
-// Beyond the types that can be merged, preserve dining references even after withdrawal.
 const refuseIfUsed = (type: Deletable) =>
-  takesReplacement(type) || type === "restaurant" || type === "family_member" || type === "dish";
+  takesReplacement(type) || type === "restaurant" || type === "family_member";
 
 const NO_REPLACEMENT =
   "`replacement` is only for a Vendor, a Space, a Category, or a Project: it is the record that what uses the deleted one is pointed at instead. Leave it out for a record of any other type.";

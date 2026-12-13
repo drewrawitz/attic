@@ -720,13 +720,7 @@ const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: Readon
     const shape: RecordShape = SHAPES[type];
     return flag ? "flag" : (shape.uniqueHolds ?? "name");
   });
-  const {
-    flag = [],
-    "name and address": branches = [],
-    "active request": requests = [],
-    file = [],
-    name: byName = [],
-  } = conflicts;
+  const { flag = [], "name and address": branches = [], file = [], name: byName = [] } = conflicts;
   const holder = ({ type, holder_id, holder_name }: NameHeld) =>
     named({ type, id: holder_id, name: holder_name });
   yield* refuseFor(
@@ -742,12 +736,6 @@ const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: Readon
         `The ${named(record)} would have the same name and address as the ${holder(record)}.`,
     ),
     "a Restaurant already has that name at that address. Correct the other Restaurant first or undo its Change:",
-  );
-  yield* refuseFor(
-    requests.map(
-      (record) => `The ${named(record)} would be active again alongside the ${holder(record)}.`,
-    ),
-    "a Family member would have two active requests for one Dish. Withdraw the current request first or undo its Change:",
   );
   // A Document's file is not its name, and nothing changes it. So the other Document was made
   // after this one was taken out, by a Change that can be undone first.
