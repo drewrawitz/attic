@@ -136,6 +136,14 @@ export interface RecordShape {
   readonly uniqueFlag?: string;
 }
 
+const familyLink = (name: string, table: string, from: string): LinkSet => ({
+  name,
+  table,
+  from,
+  to: "family_member_id",
+  of: ["family_member"],
+});
+
 /**
  * The one place that says what a record of each type is: its table, its columns, its link
  * sets, and what it points at. A Change's snapshots are built from it, and `undo` goes by it to
@@ -172,15 +180,7 @@ export const SHAPES = {
   space: {
     table: "spaces",
     columns: ["id", "property_id", "name", "data"],
-    links: [
-      {
-        name: "family_members",
-        table: "space_family_members",
-        from: "space_id",
-        to: "family_member_id",
-        of: ["family_member"],
-      },
-    ],
+    links: [familyLink("family_members", "space_family_members", "space_id")],
     namedBy: "name",
     pointerColumns: { property_id: "property" },
     unique: ["property_id", "name"],
@@ -228,13 +228,7 @@ export const SHAPES = {
         of: ["category"],
         besides: "category_id",
       },
-      {
-        name: "owners",
-        table: "item_owners",
-        from: "item_id",
-        to: "family_member_id",
-        of: ["family_member"],
-      },
+      familyLink("owners", "item_owners", "item_id"),
     ],
     namedBy: "name",
     pointerColumns: {
@@ -400,15 +394,7 @@ export const SHAPES = {
   visit: {
     table: "visits",
     columns: ["id", "restaurant_id", "date", "kind", "notes", "data", "created_at", "updated_at"],
-    links: [
-      {
-        name: "attendees",
-        table: "visit_attendees",
-        from: "visit_id",
-        to: "family_member_id",
-        of: ["family_member"],
-      },
-    ],
+    links: [familyLink("attendees", "visit_attendees", "visit_id")],
     namedBy: "date",
     pointerColumns: { restaurant_id: "restaurant" },
   },
@@ -427,20 +413,8 @@ export const SHAPES = {
       "updated_at",
     ],
     links: [
-      {
-        name: "ordered_by",
-        table: "order_members",
-        from: "order_id",
-        to: "family_member_id",
-        of: ["family_member"],
-      },
-      {
-        name: "tasted_by",
-        table: "order_tasters",
-        from: "order_id",
-        to: "family_member_id",
-        of: ["family_member"],
-      },
+      familyLink("ordered_by", "order_members", "order_id"),
+      familyLink("tasted_by", "order_tasters", "order_id"),
     ],
     // The Dish identifies the Order even when its historical menu name is unknown.
     namedBy: { columns: ["dish_id"], between: "" },

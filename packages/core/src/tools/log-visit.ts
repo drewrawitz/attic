@@ -96,19 +96,6 @@ interface Existing {
   readonly tasted_by: string;
 }
 
-const ordersNow = Effect.fnUntraced(function* (ids: readonly string[]) {
-  const sql = yield* SqlClient.SqlClient;
-  const rows =
-    ids.length === 0
-      ? []
-      : yield* sql<Existing>`
-    SELECT id, visit_id, dish_id,
-           (SELECT json_group_array(family_member_id) FROM order_members WHERE order_id = orders.id) AS ordered_by,
-           (SELECT json_group_array(family_member_id) FROM order_tasters WHERE order_id = orders.id) AS tasted_by
-      FROM orders WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
-  return new Map(rows.map((row) => [row.id, row]));
-});
-
 const planOrders = Effect.fnUntraced(function* (
   visit: string,
   restaurant: string,
@@ -122,33 +109,33 @@ const planOrders = Effect.fnUntraced(function* (
     {},
     orders,
   );
-  const existing = yield* ordersNow(entries.ids);
+  const rows =
+    entries.ids.length === 0
+      ? []
+      : yield* sql<Existing>`
+    SELECT id, visit_id, dish_id,
+           (SELECT json_group_array(family_member_id) FROM order_members WHERE order_id = orders.id) AS ordered_by,
+           (SELECT json_group_array(family_member_id) FROM order_tasters WHERE order_id = orders.id) AS tasted_by
+      FROM orders WHERE id IN (SELECT value FROM json_each(${JSON.stringify(entries.ids)}))`;
+  const existing = new Map(rows.map((row) => [row.id, row]));
   const menu = yield* dishesFor(
     restaurant,
-    [
-      ...orders.flatMap(({ dish }) => dish ?? []),
-      ...Array.from(existing.values(), (row) => row.dish_id),
-    ],
+    [...orders.flatMap(({ dish }) => dish ?? []), ...rows.map((row) => row.dish_id)],
     orders.flatMap(({ name }) => name ?? []),
   );
-  // Each menu detail can first appear on a different serving. An explicit Dish id
-  // makes the name historical wording only, even if it matches another Dish.
-  const details = new Map<string, { price?: number; description?: string }>();
-  if (isToday) {
-    for (const { dish, name, price, description } of orders) {
-      if (dish !== undefined || name === undefined) continue;
-      const key = nameKey(name);
-      const first = details.get(key);
-      details.set(key, {
-        price: first?.price ?? price,
-        description: first?.description ?? description,
-      });
-    }
-  }
+  // Only today's servings identified by name can supply details for a new Dish.
+  const byName = Map.groupBy(orders, ({ dish, name }) =>
+    isToday && dish === undefined && name !== undefined ? nameKey(name) : undefined,
+  );
   const newDish = referredOnce(
     Effect.fnUntraced(function* (name: string) {
-      const step = yield* planDish(menu, { name, ...details.get(nameKey(name)) });
-      return { type: step.type, id: step.id, name: step.name, steps: [step] };
+      const servings = byName.get(nameKey(name));
+      const step = yield* planDish(menu, {
+        name,
+        price: servings?.find((order) => order.price !== undefined)?.price,
+        description: servings?.find((order) => order.description !== undefined)?.description,
+      });
+      return { ...step, steps: [step] };
     }),
     nameKey,
   );
@@ -184,14 +171,9 @@ const planOrders = Effect.fnUntraced(function* (
       const row = was
         ? updateRow(sql, record, columns)
         : insertRow(sql, record, { visit_id: visit, ...columns });
-      const ordered =
-        entry.ordered_by === undefined
-          ? rowsIn<string>(was?.ordered_by)
-          : yield* resolve(entry.ordered_by);
-      const tasted =
-        entry.tasted_by === undefined
-          ? rowsIn<string>(was?.tasted_by)
-          : yield* resolve(entry.tasted_by);
+      const { ordered_by, tasted_by } = entry;
+      const ordered = ordered_by ? yield* resolve(ordered_by) : rowsIn<string>(was?.ordered_by);
+      const tasted = tasted_by ? yield* resolve(tasted_by) : rowsIn<string>(was?.tasted_by);
       const both = ordered.find((member) => tasted.includes(member));
       if (both !== undefined) {
         return yield* new ToolError({
@@ -203,8 +185,8 @@ const planOrders = Effect.fnUntraced(function* (
         steps: [
           ...("steps" in dish ? dish.steps : []),
           row,
-          ...(entry.ordered_by === undefined ? [] : replaceLinks(sql, row, "ordered_by", ordered)),
-          ...(entry.tasted_by === undefined ? [] : replaceLinks(sql, row, "tasted_by", tasted)),
+          ...(ordered_by ? replaceLinks(sql, row, "ordered_by", ordered) : []),
+          ...(tasted_by ? replaceLinks(sql, row, "tasted_by", tasted) : []),
         ],
       };
     }),

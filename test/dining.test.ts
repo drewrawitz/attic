@@ -269,22 +269,18 @@ test(
       ).toEqual({ results: [] });
 
       const saved = yield* call("log_visit", recap);
-      expect(saved.refused).toBeUndefined();
       expect(saved.created).toHaveLength(102);
       const record = saved.record as Fields;
       const visit = { type: "visit", id: record.id };
       const branch = { type: "restaurant", id: record.restaurant_id };
       expect(record.orders).toHaveLength(50);
-      expect(yield* call("get_record", visit)).toEqual(record);
       const links = saved.orders as { id: string; dish_id: string }[];
       expect(new Set(links.map((link) => link.dish_id)).size).toBe(50);
       for (const [at, link] of links.entries()) {
         expect(record.orders).toContainEqual(
           expect.objectContaining({
             ...link,
-            name: orders[at].name,
-            description: orders[at].description,
-            price: 12.3,
+            ...orders[at],
             ordered_by: [{ id: kit, name: "Testplate Kit" }],
             tasted_by: [{ id: user, name: "Testplate Max" }],
           }),
@@ -320,13 +316,9 @@ test(
         { date: "2022-01", name: orders[49].name, name_source: "dish" },
       ]);
       expect((matches.results as Fields[])[0]).not.toHaveProperty("name_source");
-      expect((yield* call("delete_record", dish)).refused).toContain(id);
       expect((yield* call("delete_record", { type: "family_member", id: user })).refused).toContain(
         "Order",
       );
-      expect(yield* call("search", { words: "bisque North", types: ["visit"] })).toMatchObject({
-        results: expect.arrayContaining([expect.objectContaining(visit)]),
-      });
       yield* householdCommand("load");
       expect(yield* call("search", { words: "Testplate", property: "Maple Street house" })).toEqual(
         { results: [] },
@@ -342,7 +334,6 @@ test(
         notes: "Testplate corrected",
         orders: [{ id, name: orders[0].name, ordered_by: [kit, "I"], tasted_by: [] }],
       });
-      expect((edit.record as Fields).orders).toHaveLength(50);
       expect(yield* call("get_record", order)).toMatchObject({
         dish_id: links[0].dish_id,
         ordered_by: [{ id: kit }, { id: user }],

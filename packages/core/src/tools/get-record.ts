@@ -53,8 +53,7 @@ const list = (name: string, fields: ReadonlyArray<string>, rows: string, most = 
 
 // Picks the rows attached to the record in a table that points at a record by its type and id:
 // Notes, the links of Documents, and the records of Changes.
-const onRecord = (type: Type, alias = "record") =>
-  `entity_type = '${type}' AND entity_id = ${alias}.id`;
+const onRecord = (type: Type) => `entity_type = '${type}' AND entity_id = record.id`;
 
 // Work as a list shows it, newest first by its date as text. It says which Property it was at,
 // because a Vendor may have been used at a former one, and a Belonging moves with the User.
@@ -113,11 +112,11 @@ const familyMembers = (name: string, ids: string) =>
   );
 
 // Keep the current Dish label separate from the name on the menu at the time.
-const ORDER_FIELDS = `serving.id, serving.visit_id, serving.dish_id, dish.name AS dish,
-  serving.name, serving.description, serving.price_cents, serving.modifications, serving.data,
-  ${familyMembers("ordered_by", "SELECT family_member_id FROM order_members WHERE order_id = serving.id")},
-  ${familyMembers("tasted_by", "SELECT family_member_id FROM order_tasters WHERE order_id = serving.id")}`;
-const ORDER_ROWS = `orders AS serving JOIN dishes AS dish ON dish.id = serving.dish_id`;
+const ORDER_ROWS = `
+  SELECT serving.*, dish.name AS dish,
+         ${familyMembers("ordered_by", "SELECT family_member_id FROM order_members WHERE order_id = serving.id")},
+         ${familyMembers("tasted_by", "SELECT family_member_id FROM order_tasters WHERE order_id = serving.id")}
+    FROM orders AS serving JOIN dishes AS dish ON dish.id = serving.dish_id`;
 
 // Spaces as a list shows them, by name.
 const spaces = (where: string) =>
@@ -194,11 +193,11 @@ const changeRows = (where: string) => `
 
 // The Changes that touched the record, newest first, each with the record as it was before and
 // after.
-const changes = (type: Type, alias = "record") =>
+const changes = (type: Type) =>
   list(
     "changes",
     ["id", "tool", "created_at", "undoes", "before", "after"],
-    changeRows(onRecord(type, alias)),
+    changeRows(onRecord(type)),
     RECENT_CHANGES,
   );
 
@@ -453,19 +452,18 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
                "ordered_by",
                "tasted_by",
              ],
-             `SELECT ${ORDER_FIELDS} FROM ${ORDER_ROWS} WHERE serving.visit_id = record.id ORDER BY serving.id`,
+             `${ORDER_ROWS} WHERE serving.visit_id = record.id ORDER BY serving.id`,
            )},
            ${changes(type)}, record.created_at, record.updated_at
       FROM visits AS record JOIN restaurants AS branch ON branch.id = record.restaurant_id
      WHERE record.id = ?1`,
 
   order: (type) => `
-    SELECT ${ORDER_FIELDS}, meal.date, meal.restaurant_id, branch.name AS restaurant, branch.address,
-           ${changes(type, "serving")}, serving.created_at, serving.updated_at
-      FROM ${ORDER_ROWS}
-      JOIN visits AS meal ON meal.id = serving.visit_id
+    SELECT record.*, meal.date, meal.restaurant_id, branch.name AS restaurant, branch.address, ${changes(type)}
+      FROM (${ORDER_ROWS}) AS record
+      JOIN visits AS meal ON meal.id = record.visit_id
       JOIN restaurants AS branch ON branch.id = meal.restaurant_id
-     WHERE serving.id = ?1`,
+     WHERE record.id = ?1`,
 };
 
 // The statement that reads a record of each type, built once. Each is given the record's id and
