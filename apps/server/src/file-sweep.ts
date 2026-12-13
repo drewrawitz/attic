@@ -15,7 +15,7 @@ const MOST_DELETED = 1000;
 const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 export const fileSweep = async (env: WorkerEnv): Promise<void> => {
-  let step = "opening D1";
+  let step = "listing FILES";
   try {
     const database = D1Client.layer({ db: env.DB });
 
@@ -26,7 +26,6 @@ export const fileSweep = async (env: WorkerEnv): Promise<void> => {
     let waiting = 0;
     let cursor: string | undefined;
     do {
-      step = "listing FILES";
       const listed = await env.FILES.list({
         limit: MOST_LISTED,
         ...(cursor === undefined ? {} : { cursor }),
@@ -39,6 +38,7 @@ export const fileSweep = async (env: WorkerEnv): Promise<void> => {
         );
         removable.push(...judged.removable);
         waiting += judged.waiting;
+        step = "listing FILES";
       }
       cursor = listed.truncated ? listed.cursor : undefined;
     } while (cursor !== undefined);
@@ -52,8 +52,13 @@ export const fileSweep = async (env: WorkerEnv): Promise<void> => {
     console.log(
       `file sweep: removed ${counted(removable.length, "file")}, ${bytes} bytes. ${waiting} more ${waiting === 1 ? "is" : "are"} waiting out their ${DAYS_A_FILE_IS_KEPT} days.`,
     );
-  } catch {
-    // A binding's error can include file keys. Leave them out of the log.
-    console.error(`file sweep: failed while ${step}.`);
+  } catch (error) {
+    // Keep the error name and R2's numeric code, but not a message that may contain file keys.
+    const name = error instanceof Error ? error.name : typeof error;
+    const code =
+      error instanceof Error && "code" in error && typeof error.code === "number"
+        ? ` (${error.code})`
+        : "";
+    console.error(`file sweep: failed while ${step}: ${name}${code}.`);
   }
 };

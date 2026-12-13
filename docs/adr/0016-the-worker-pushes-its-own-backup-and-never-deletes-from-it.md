@@ -1,6 +1,6 @@
 # The Worker pushes its own backup every night, and never deletes from it
 
-**Superseded by [ADR 0018](0018-the-user-takes-a-backup-by-hand.md).** The User takes backups by hand. Only the file sweep still runs at night (ADR 0011).
+**Superseded by [ADR 0019](0019-backups-are-manual-only.md).** The User takes backups by hand. Only the file sweep still runs at night (ADR 0011).
 
 What Cloudflare keeps does not outlive the account. D1 Time Travel reaches back 7 days on Workers Free, covers no file in R2, and is gone with the database (ADR 0012). Filling an Attic takes hours of interviews, so a copy of the data has to leave Cloudflare. Three things about that copy are hard to change once there are backups that follow them:
 

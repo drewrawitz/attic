@@ -1,8 +1,9 @@
 import { captureResourceLog } from "@alchemy.run/test/Core";
-import { expect } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { nightlyCron } from "../alchemy.run.ts";
+import { nightlyCron, type WorkerEnv } from "../alchemy.run.ts";
+import { fileSweep } from "../apps/server/src/file-sweep.ts";
 import { onDatabase } from "./support/database.ts";
 import { aFile, askFiles, stored, storedObject, ulidTime } from "./support/files.ts";
 import { stack, test } from "./support/harness.ts";
@@ -32,6 +33,41 @@ test(
     expect(nightlyCron("Africa/Casablanca", 2030)).toBe("0 3 * * *");
   }),
 );
+
+it("a failed second page leaves even an expired file alone and logs only the step, error name and code", async ({
+  onTestFinished,
+}) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => log.mockRestore());
+  const key = "private-file-key";
+  const failure = Object.assign(new Error(`Could not list after ${key}`), {
+    name: "R2Error",
+    code: 10001,
+  });
+  const FILES = {
+    list: vi
+      .fn()
+      .mockResolvedValueOnce({
+        objects: [{ key, size: 123, uploaded: new Date(0) }],
+        truncated: true,
+        cursor: "next",
+      })
+      .mockRejectedValueOnce(failure),
+    delete: vi.fn(),
+  };
+  // No Document or Change claims the file on the first page.
+  const DB = {
+    prepare: () => ({
+      bind: () => ({ all: async () => ({ results: [{ key, last_change: null }] }) }),
+    }),
+  };
+
+  await fileSweep({ DB, FILES } as unknown as WorkerEnv);
+
+  expect(FILES.list).toHaveBeenCalledTimes(2);
+  expect(FILES.delete).not.toHaveBeenCalled();
+  expect(log.mock.calls).toEqual([["file sweep: failed while listing FILES: R2Error (10001)."]]);
+});
 
 // Local R2 is kept between runs, and no test empties it, so the counts in the line include
 // files earlier runs left. What the sweep did to the files of this test is read from R2.

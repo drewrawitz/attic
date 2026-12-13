@@ -230,8 +230,16 @@ The key is a post-quantum hybrid, since a backup is kept for years. To open a ba
 age -d -i <(op read "op://<vault>/<item>/<field>") attic-backup-2026-12-12-194425.zip.age > attic-backup.zip
 ```
 
+### Upgrading from nightly backups
+
+If you enabled nightly backups, remove `BACKUP_ENDPOINT`, `BACKUP_REGION`, `BACKUP_BUCKET`, `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY` and `CLOUDFLARE_EXPORT_TOKEN` from `.env` and remove their saved values from 1Password. Keep `CLOUDFLARE_API_TOKEN` and the `ATTIC_BACKUP_*` settings for [manual backups](#backup-by-hand).
+
+Run `vp run deploy` to remove the old settings from the Worker. **Deploying does not revoke the credentials.** Revoke the D1 export token in Cloudflare and the backup bucket's access key at its provider.
+
 ### Nightly file sweep
 
 Each night the Worker removes files from R2 that have had no Document for more than 30 days. Until then, `undo` can bring back a deleted Document with its file. The sweep makes no backup and leaves your [manual backups](#backup-by-hand) alone.
 
-The Cron Trigger runs at 3 a.m. standard time in `ATTIC_TIMEZONE`, or 4 a.m. where clocks move forward an hour for summer. The Worker's log says how many files it removed, how many bytes they held, and how many files are still in the 30-day window. If the sweep fails, the log says which step failed and the Worker tries again the next night.
+The sweep uses one of the [five Cron Triggers per account on Workers Free](https://developers.cloudflare.com/workers/platform/limits/#account-plan-limits). It runs at 3 a.m. standard time in `ATTIC_TIMEZONE`, or 4 a.m. where clocks move forward an hour for summer.
+
+The Worker's log says how many files it removed, how many bytes they held, and how many files are still in the 30-day window. If the sweep fails, the log names the step, the error type and the numeric code when available. The Worker tries again the next night.
