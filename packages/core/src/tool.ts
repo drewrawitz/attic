@@ -189,7 +189,8 @@ export interface ToolResult {
 }
 
 // All the client hears of a failure nobody planned for. The rest goes to the log.
-const UNEXPECTED = "Attic hit an error it did not expect. The details are in the Worker's log.";
+export const UNEXPECTED =
+  "Attic hit an error it did not expect. The details are in the Worker's log.";
 
 // The text a client is sent for what a tool returned. That is JSON, unless the tool returned a
 // string. A string is there to be read and followed, so it goes out as written: as JSON it

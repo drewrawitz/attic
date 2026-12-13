@@ -10,6 +10,7 @@ import { logWork } from "./tools/log-work.ts";
 import { query } from "./tools/query.ts";
 import { requestUploadLink } from "./tools/request-upload-link.ts";
 import { saveCategory } from "./tools/save-category.ts";
+import { saveDish } from "./tools/save-dish.ts";
 import { saveFamilyMember } from "./tools/save-family-member.ts";
 import { saveItem } from "./tools/save-item.ts";
 import { saveProject } from "./tools/save-project.ts";
@@ -27,6 +28,7 @@ export {
   DAYS_A_FILE_IS_KEPT,
   DOCUMENT_PATH,
   documentToOpen,
+  ENTRY_HEADER,
   FILE_TYPES,
   filesPastKeeping,
   MOST_FILE_BYTES,
@@ -41,7 +43,14 @@ export {
 export { receiveFile, type Arrival } from "./tools/request-upload-link.ts";
 export { Currency } from "./money.ts";
 export { checkSignature, LINK_RAN_OUT, SignedAddresses } from "./signed-address.ts";
-export { callTool, ToolError, type Tool, type ToolResult, type ToolServices } from "./tool.ts";
+export {
+  callTool,
+  ToolError,
+  UNEXPECTED,
+  type Tool,
+  type ToolResult,
+  type ToolServices,
+} from "./tool.ts";
 export { AtomicBatch, Ids } from "./write.ts";
 
 /** Every tool Attic has. The server registers each one. */
@@ -62,6 +71,7 @@ export const tools: ReadonlyArray<Tool> = [
   saveQuote,
   saveRestaurant,
   saveFamilyMember,
+  saveDish,
   addNote,
   requestUploadLink,
   getDocumentLink,

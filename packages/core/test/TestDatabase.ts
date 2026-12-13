@@ -73,6 +73,17 @@ export const TestDatabase = Layer.unwrap(
   }),
 );
 
+/** A later migration can drop a table an earlier one created. */
+export const migratedSchema = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const schema = yield* sql<{ type: string; name: string }>`
+    SELECT type, name FROM sqlite_schema WHERE type IN ('table', 'view') ORDER BY name`;
+  return {
+    tables: schema.filter((row) => row.type === "table").map((row) => row.name),
+    views: schema.filter((row) => row.type === "view").map((row) => row.name),
+  };
+});
+
 /**
  * Runs a statement the schema is meant to refuse and returns which kind of constraint
  * refused it, in SQLite's words: `UNIQUE`, `CHECK`, `FOREIGN KEY`, or `NOT NULL`. Any other

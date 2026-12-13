@@ -1,7 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { migratedSchema, TestDatabase } from "../packages/core/test/TestDatabase.ts";
 import { browser, newAddress, newNetwork } from "./support/browser.ts";
 import {
   deployWith,
@@ -31,20 +31,6 @@ import {
   signInAs,
   tokenFor,
 } from "./support/sign-in.ts";
-
-// The names the migrations create.
-const created = (kind: "TABLE" | "VIEW") => {
-  const dir = new URL("../migrations/", import.meta.url);
-  return readdirSync(dir)
-    .filter((name) => name.endsWith(".sql"))
-    .flatMap((name) => [
-      ...readFileSync(new URL(name, dir), "utf8").matchAll(
-        new RegExp(`^CREATE ${kind} (\\w+)`, "gm"),
-      ),
-    ])
-    .map((match) => match[1])
-    .sort();
-};
 
 // What a client is sent when sign-in is refused: an error, its own state, and no code.
 const refusedWith = (error: string) => ({
@@ -248,8 +234,9 @@ test(
     };
     // D1 and Alchemy keep tables of their own in this database, which the Node SQLite under
     // the tests in packages/core does not have. None of them may be passed off as Attic's.
-    expect(schema.tables.map(({ name }) => name).sort()).toEqual(created("TABLE"));
-    expect(schema.views.map(({ name }) => name).sort()).toEqual(created("VIEW"));
+    const expected = await Effect.runPromise(migratedSchema.pipe(Effect.provide(TestDatabase)));
+    expect(schema.tables.map(({ name }) => name).sort()).toEqual(expected.tables);
+    expect(schema.views.map(({ name }) => name).sort()).toEqual(expected.views);
     expect(schema.tables.find(({ name }) => name === "items")?.sql).toMatch(/^CREATE TABLE items/);
     // The migration seeds the starter Categories, and power-tools sits under tools.
     expect(schema.categories.find(({ id }) => id === "tools")).toEqual({

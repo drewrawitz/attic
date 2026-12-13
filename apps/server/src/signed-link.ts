@@ -1,4 +1,4 @@
-import { LINK_RAN_OUT, type ToolServices } from "@attic/core";
+import { LINK_RAN_OUT, UNEXPECTED, type ToolServices } from "@attic/core";
 import type { Effect } from "effect";
 import type { WorkerEnv } from "../../../alchemy.run.ts";
 import { messagePage } from "./consent-page.ts";
@@ -18,8 +18,6 @@ export const html = (body: string, status = 200) =>
   new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
 
 export const json = (body: unknown, status = 200) => Response.json(body, { status });
-
-const UNEXPECTED = "Attic hit an error it did not expect. The details are in the Worker's log.";
 
 /** The page a failure nobody planned for gets. The details are in the log. */
 export const unexpectedPage = () => html(messagePage("Attic hit an error", UNEXPECTED), 500);

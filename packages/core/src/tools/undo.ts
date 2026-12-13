@@ -647,7 +647,7 @@ const EVERY_READ: ReadonlyArray<ReadAbout> = [
 // Check the byte budget at module load, with every read included as an upper bound.
 compact(together(EVERY_READ));
 
-// Local D1 refuses all 77 reads together even below the byte limit: the Category walk
+// Local D1 refuses all reads together even below the byte limit: the Category walk
 // expands its CTEs in a statement that already names too many tables (ADR 0006).
 const READS_PER_STATEMENT = 10;
 

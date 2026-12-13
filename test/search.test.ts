@@ -35,7 +35,8 @@ test(
         inputSchema: expect.objectContaining({
           type: "object",
           properties: {
-            words: { type: "string", description: expect.any(String) },
+            words: optional({ type: "string" }),
+            family_member: optional({ type: "string" }),
             types: optional({
               type: "array",
               items: {
@@ -50,13 +51,14 @@ test(
                   "document",
                   "restaurant",
                   "family_member",
+                  "dish",
                 ],
               },
             }),
             property: optional({ type: "string" }),
             include_gone: optional({ type: "boolean" }),
           },
-          required: ["words"],
+          additionalProperties: false,
         }),
         annotations: { readOnlyHint: true },
       }),

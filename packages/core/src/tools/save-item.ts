@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { categoryAmong, DEFAULT_CATEGORY, everyCategory } from "../category.ts";
 import { partialDate, today } from "../dates.ts";
+import { familyLinksFor, familyMemberIds } from "../family-member.ts";
 import { GONE_STATUSES, ITEM_STATUSES, type ItemStatus } from "../item.ts";
 import { amount, formatCents, inCents } from "../money.ts";
 import { newNote, noteOn, notesMovedTo } from "../note.ts";
@@ -42,7 +43,9 @@ const NO_DATE =
 
 const DESCRIPTION = `Creates or updates an Item: one thing in or on a Property, such as the fridge, a couch, or a bike. Give one Item's fields, or \`items\` for a list of up to ${MOST_IN_ONE_CALL}.
 
-One Item is one line on an insurance claim. A matching set, such as six dining chairs, is one Item with \`data.quantity\`, priced as a whole. \`scope\` says whether it is a Fixture, which stays with the Property when the User leaves, or a Belonging, which is the User's own and moves with them.
+One Item is one line on an insurance claim. A matching set, such as six dining chairs, is one Item with \`data.quantity\`, priced as a whole. \`scope\` says whether it is a Fixture, which stays with the Property when the User leaves, or a Belonging, which moves with them.
+
+Give \`owners\` only when the User says who owns the Item. Never infer ownership from the User mark, who paid, the Space or who uses it. A shared Item has one Price. Moving it keeps its owners.
 
 With an id, the Item with that id is updated. Without one, a new Item is created, which needs a name. Two Items can have the same name, so a name never says which Item a save is about: find the Item with search first, and update it by its id. A field that is left out, or sent as null, stays as it is. To empty a field, name it in \`clear\`.
 
@@ -107,7 +110,7 @@ const FIELDS = {
   scope: optional(
     Schema.Literals(SCOPES).annotate({
       description:
-        "fixture for an Item that stays with the Property when the User leaves, such as a water heater or the landlord's fridge. belonging for one that is the User's own and moves with them. A new Item is a belonging.",
+        "fixture for an Item that stays with the Property when the User leaves, such as a water heater or the landlord's fridge. belonging for one that moves with them. A new Item is a belonging.",
     }),
   ),
   category: optional(
@@ -122,6 +125,7 @@ const FIELDS = {
         "The ids of the Categories the Item is in beside its primary one. The list replaces the whole set, and an empty list removes them all.",
     }),
   ),
+  owners: familyMemberIds("own this Item"),
   acquired_on: optional(partialDate("When it was bought, received, or installed.")),
   price: optional(
     amount(
@@ -214,9 +218,10 @@ const itemsNow = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
 // The Categories are read when the first entry that names one asks, so a call that names none,
 // such as moving day, does not read them. A Space or a Vendor that is new comes with the steps
 // that create it for the first entry that names it, and with none after that.
-const sharedByEntries = Effect.gen(function* () {
+const sharedByEntries = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>) {
   return {
     sql: yield* SqlClient.SqlClient,
+    familyLinks: yield* familyLinksFor(entries.flatMap(({ owners = [] }) => owners)),
     categories: yield* Effect.cached(everyCategory),
     day: yield* today,
     property: propertyForOnce(),
@@ -231,7 +236,7 @@ const sharedByEntries = Effect.gen(function* () {
 const stepsFor = Effect.fnUntraced(function* (
   entry: Entry,
   was: Existing | undefined,
-  { sql, categories, day, ...once }: Effect.Success<typeof sharedByEntries>,
+  { sql, categories, day, ...once }: Effect.Success<ReturnType<typeof sharedByEntries>>,
 ) {
   const { id, name, scope, category, status, data, note, clear = [] } = entry;
   if (id !== undefined && was === undefined) return yield* noRecord("item", id);
@@ -324,6 +329,7 @@ const stepsFor = Effect.fnUntraced(function* (
   });
   const row =
     was === undefined ? insertRow(sql, item, columns, data) : updateRow(sql, item, columns, data);
+  const owners = yield* once.familyLinks(row, "owners", entry.owners);
   const links =
     extras === undefined
       ? []
@@ -354,7 +360,15 @@ const stepsFor = Effect.fnUntraced(function* (
 
   return {
     id: item.id,
-    steps: [...(space?.steps ?? []), ...(vendor?.steps ?? []), row, ...links, ...carried, ...added],
+    steps: [
+      ...(space?.steps ?? []),
+      ...(vendor?.steps ?? []),
+      row,
+      ...links,
+      ...owners,
+      ...carried,
+      ...added,
+    ],
   };
 });
 
@@ -366,7 +380,7 @@ export const saveItem = defineTool({
   run: ({ items, ...one }) =>
     Effect.gen(function* () {
       const entries = yield* entriesOf(LIST_WORDS, one, items);
-      const shared = yield* sharedByEntries;
+      const shared = yield* sharedByEntries(entries.all);
       const existing = yield* itemsNow(entries.ids);
 
       // Every entry is checked before anything is written.

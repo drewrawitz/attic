@@ -2,25 +2,35 @@ import { Effect, Layer, Schema } from "effect";
 import { partialDate } from "../dates.ts";
 import {
   ATTACHABLE,
-  attachedToNow,
+  attachmentsFor,
   documentFrom,
+  ENTRY_HEADER,
   keepUploadRequest,
   KINDS,
   MOST_FILE_MEGABYTES,
   uploadPath,
   type ArrivedFile,
-  type UploadRequest,
 } from "../document.ts";
 import { amount, inCents } from "../money.ts";
-import { orAtNoProperty, propertyFor } from "../property.ts";
-import { MOST_IN_ONE_CALL, nameText, SAVE_ANNOTATIONS } from "../save.ts";
+import { orAtNoProperty, propertyForOnce } from "../property.ts";
+import {
+  entriesOf,
+  listOf,
+  MOST_IN_ONE_CALL,
+  nameKey,
+  nameText,
+  planEvery,
+  SAVE_ANNOTATIONS,
+} from "../save.ts";
 import { SignedAddresses, SIGNED_FOR_MINUTES } from "../signed-address.ts";
 import { callAs, defineTool, noRecord, optional, ToolError, type ToolServices } from "../tool.ts";
 import { Ids } from "../write.ts";
 
 const DESCRIPTION = `Returns a link the User taps to put a file in Attic as a Document: a photo, a Receipt, a quote, a manual, or a warranty. A Receipt is any proof of what was paid, so an invoice or an order confirmation is a Receipt.
 
-A client cannot hand Attic a file it was shown. So when the User shows you one, read it, save what it says to the records it is about first (the Item, the Work, the Vendor), and then call this with what you read and the records to attach it to. Give the User the link that comes back, and say what it is for. They tap it and pick the same file again, or several files: each one becomes a Document of its own, with the details given here. A client that can run commands posts the file to the link itself, as the page does: the bytes as the body, with its type in \`content-type\` and its SHA-256 in hex in \`x-content-sha256\`. Images and PDFs only, up to ${MOST_FILE_MEGABYTES} MB each.
+Save the records first. For one file or several with the same details, give \`title\`, \`kind\` and the other details once. For different details or destinations, give only \`files\`. Each entry needs a distinct \`label\` the User will recognize, plus its own title, kind and details. Give the User the one link. They pick the originals again and, for a list, match them to labels before confirming. Never assume the order or filenames identify the originals.
+
+A shell client with the originals can POST one file at a time to the link: the bytes as the body, its type in \`content-type\` and SHA-256 in hex in \`x-content-sha256\`. For a list only, send the matching \`entry\` number from the reply in \`${ENTRY_HEADER}\`. Images and PDFs only, up to ${MOST_FILE_MEGABYTES} MB each.
 
 The link works for ${SIGNED_FOR_MINUTES} minutes. Nothing is saved until a file arrives: the Document is made then, as one Change, and a Vendor that is not there yet is made with it. The same file sent twice is stored once, and its Document is attached to the records of both. What the second call says that the Document does not say yet, such as its \`text\`, is filled in, and nothing it says already is changed.
 
@@ -33,88 +43,139 @@ const ATTACHED_TO = Schema.Struct({
   id: Schema.String.annotate({ description: "The record's id, as search or get_record gives it." }),
 });
 
-// What the client is to do with the link.
-const NEXT = `Give the User this link. They tap it and pick the file again, or several files. It works for ${SIGNED_FOR_MINUTES} minutes.`;
+const FIELDS = {
+  title: nameText(
+    'What the Document is, as the User would look for it, such as "Dishwasher order confirmation".',
+  ),
+  kind: Schema.Literals(KINDS).annotate({
+    description:
+      "What kind of Document it is. A Receipt is any proof of what was paid: a store receipt, an invoice, or an order confirmation.",
+  }),
+  date: optional(
+    partialDate("The date on the Document itself, such as the day of the order, not today."),
+  ),
+  total: optional(amount("The total the Document shows.")),
+  vendor: optional(
+    nameText(
+      "The Vendor the Document is from, by name, matched whatever its case. One that is not there yet is made when the file arrives.",
+    ),
+  ),
+  text: optional(
+    Schema.String.annotate({
+      description:
+        "What the file says, as you read it: the lines worth finding it by later, such as the store, the items, their part numbers, and the order number. search finds the Document by this.",
+    }),
+  ),
+  attach_to: optional(
+    Schema.Array(ATTACHED_TO)
+      .annotate({
+        description: `The records the Document is about, up to ${MOST_IN_ONE_CALL}: the Item a Receipt is for, the Work an invoice is for, the Vendor it is from. Leave it out for a Document that is about nothing in Attic yet.`,
+      })
+      .check(
+        Schema.isMaxLength(MOST_IN_ONE_CALL, {
+          message: `Expected at most ${MOST_IN_ONE_CALL} records to attach the Document to.`,
+        }),
+      ),
+  ),
+  property: optional(
+    nameText(
+      "The Property the Document is at, by its id or its name. Leave it out for the one Current property.",
+    ),
+  ),
+};
+
+const LIST = { field: "files", singular: "file", plural: "files" };
+const Expected = Schema.Struct({
+  label: nameText('How the User will recognize this original, such as "Fridge model sticker".'),
+  ...FIELDS,
+});
+type Entry = Partial<typeof Expected.Type> & { readonly id?: never };
 
 export const requestUploadLink = defineTool({
   name: "request_upload_link",
   description: DESCRIPTION,
   input: Schema.Struct({
-    title: nameText(
-      'What the Document is, as the User would look for it, such as "Dishwasher order confirmation".',
-    ),
-    kind: Schema.Literals(KINDS).annotate({
-      description:
-        "What kind of Document it is. A Receipt is any proof of what was paid: a store receipt, an invoice, or an order confirmation.",
-    }),
-    date: optional(
-      partialDate("The date on the Document itself, such as the day of the order, not today."),
-    ),
-    total: optional(amount("The total the Document shows.")),
-    vendor: optional(
-      nameText(
-        "The Vendor the Document is from, by name, matched whatever its case. One that is not there yet is made when the file arrives.",
-      ),
-    ),
-    text: optional(
-      Schema.String.annotate({
-        description:
-          "What the file says, as you read it: the lines worth finding it by later, such as the store, the items, their part numbers, and the order number. search finds the Document by this.",
+    ...FIELDS,
+    title: optional(FIELDS.title),
+    kind: optional(FIELDS.kind),
+    files: optional(
+      listOf(Expected, LIST).annotate({
+        description: `Up to ${MOST_IN_ONE_CALL} originals to match by label. Give no other fields beside this list. Each upload has its own Change.`,
       }),
-    ),
-    attach_to: optional(
-      Schema.Array(ATTACHED_TO)
-        .annotate({
-          description: `The records the Document is about, up to ${MOST_IN_ONE_CALL}: the Item a Receipt is for, the Work an invoice is for, the Vendor it is from. Leave it out for a Document that is about nothing in Attic yet.`,
-        })
-        .check(
-          Schema.isMaxLength(MOST_IN_ONE_CALL, {
-            message: `Expected at most ${MOST_IN_ONE_CALL} records to attach the Document to.`,
-          }),
-        ),
-    ),
-    property: optional(
-      nameText(
-        "The Property the Document is at, by its id or its name. Leave it out for the one Current property.",
-      ),
     ),
   }),
   // It keeps the request until the link runs out, and writes no record.
   annotations: SAVE_ANNOTATIONS,
-  run: ({ title, kind, date, total, vendor, text, attach_to = [], property: given }) =>
+  run: ({ files, ...one }) =>
     Effect.gen(function* () {
-      const attached = yield* attachedToNow(attach_to);
-      const missing = attached.filter(({ name }) => name === null);
-      if (missing.length > 0) {
-        return yield* new ToolError({
-          message: missing.map(({ type, id }) => noRecord(type, id).message).join(" "),
-        });
-      }
+      const entries = yield* entriesOf<Entry>(LIST, one, files);
+      const targets = yield* attachmentsFor(entries.all);
+      const propertyFor = propertyForOnce();
+      const labels = new Set<string>();
+      const plans = yield* planEvery(
+        entries,
+        Effect.fnUntraced(function* (file: Entry) {
+          const { label, title, kind, total, attach_to, property: given } = file;
+          if (title === undefined || kind === undefined) {
+            return yield* new ToolError({
+              message: "Give a title and kind, or a list in `files`.",
+            });
+          }
+          if (label !== undefined) {
+            const key = nameKey(label.replace(/\s+/g, " "));
+            if (labels.has(key)) {
+              return yield* new ToolError({
+                message: `Give each file a different label. "${label}" is already in the list.`,
+              });
+            }
+            labels.add(key);
+          }
+          const attached = targets(attach_to);
+          const missing = attached.filter(({ name }) => name === null);
+          if (missing.length > 0) {
+            return yield* new ToolError({
+              message: missing.map(({ type, id }) => noRecord(type, id).message).join(" "),
+            });
+          }
 
-      // With not exactly one Current property, a Document on a record is at no Property, as
-      // Work on Items is.
-      const property = yield* orAtNoProperty(propertyFor(given), given, attached.length > 0);
+          // With not exactly one Current property, a Document on a record is at no Property, as
+          // Work on Items is.
+          const property = yield* orAtNoProperty(propertyFor(given), given, attached.length > 0);
 
-      const request: UploadRequest = {
-        title,
-        kind,
-        ...(date === undefined ? {} : { doc_date: date }),
-        ...(total === undefined ? {} : { total_cents: inCents(total) }),
-        ...(vendor === undefined ? {} : { vendor }),
-        ...(text === undefined ? {} : { text }),
-        attach_to: attached.map(({ type, id }) => ({ type, id })),
-        property_id: property?.id ?? null,
-      };
+          const request = {
+            title,
+            kind,
+            doc_date: file.date,
+            total_cents: total === undefined ? undefined : inCents(total),
+            vendor: file.vendor,
+            text: file.text,
+            attach_to: attached.map(({ type, id }) => ({ type, id })),
+            property_id: property?.id ?? null,
+          };
+          return { request, destination: { property, attach_to: attached } };
+        }),
+      );
+
       const requestId = yield* (yield* Ids).next;
       const { address, until } = yield* (yield* SignedAddresses).sign(uploadPath(requestId));
-      yield* keepUploadRequest(requestId, request, until);
-
+      const link = { link: address, until: new Date(until).toISOString() };
+      if (files === undefined) {
+        const { request, destination } = plans[0]!;
+        yield* keepUploadRequest(requestId, request, until);
+        const next = `Give the User this link. They tap it and pick the file again, or several files. It works for ${SIGNED_FOR_MINUTES} minutes.`;
+        return { ...link, next, ...destination };
+      }
+      yield* keepUploadRequest(
+        requestId,
+        {
+          files: files.map(({ label }, at) => ({ label, ...plans[at]!.request })),
+        },
+        until,
+      );
       return {
-        link: address,
-        until: new Date(until).toISOString(),
-        next: NEXT,
-        property,
-        attach_to: attached,
+        ...link,
+        next: `Give the User this link to match originals to labels and confirm within ${SIGNED_FOR_MINUTES} minutes. For a shell upload, send each file's entry number in ${ENTRY_HEADER}.`,
+        files: files.map(({ label }, entry) => ({ entry, label, ...plans[entry]!.destination })),
       };
     }),
 });

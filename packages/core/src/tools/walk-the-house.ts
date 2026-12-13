@@ -31,7 +31,7 @@ const SCRIPT = `This is the script for going through a Property with the User, o
 
 4. Ask what is in the Space, and save its Items with \`save_item\`, as one list of up to ${MOST_IN_ONE_CALL}. Each entry of the list has fields of its own, with this Property and this Space among them.
    - One Item is one line on an insurance claim. A matching set, such as six dining chairs, is one Item with \`data.quantity\`.
-   - Save each one as a Fixture, which stays with the Property when the User leaves, or as a Belonging, which is the User's own. Ask when it is not clear which.
+   - Save each one as a Fixture, which stays with the Property when the User leaves, or as a Belonging, which moves with them. Ask when it is not clear which. Record who owns it only if the User says so, independently of who uses the Space.
    - Give each one a Category from the tree, by its id.
    - Where a Category of the Item expects a key, such as \`data.model\` or \`data.serial\`, ask for it, and have the User read it off the Item itself, from its plate or its sticker.
    - Ask what was paid for it and when it was bought, and leave out what the User does not know. A date can be a year, or a year and a month.

@@ -115,6 +115,9 @@ export const DATA_KEYS = {
     dining:
       'Stated tastes only: `likes`, `dislikes` and `preparation`, each keyed by slug, such as {"preparation":{"sauce":"on the side"}}. Set one slug to null to remove it. Never infer a preference from a Review.',
   },
+  dish: {
+    course: "The course or menu section, such as appetizer, drinks or specials.",
+  },
 };
 
 /**
@@ -238,6 +241,8 @@ export const getSchema = defineTool({
 
       return {
         conventions: CONVENTIONS,
+        family_links:
+          "item_owners links an Item to the Family members who own it. space_family_members links a Space to those who use it. Neither implies the other. An empty set means no one was recorded. To count a shared Item and its Price once, filter inventory with WHERE id IN (SELECT item_id FROM item_owners WHERE family_member_id IN ('id1', 'id2')).",
         partial_dates: PARTIAL_DATES,
         tables: defined("table"),
         views: defined("view"),

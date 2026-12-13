@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { familyLinksFor, familyMemberIds } from "../family-member.ts";
 import { propertyFor, refuseAnotherProperty } from "../property.ts";
 import { dataPatch, nameText, runSave, SAVE_ANNOTATIONS, updateRow } from "../save.ts";
 import { spaceOrNew } from "../space.ts";
@@ -12,7 +13,7 @@ const DESCRIPTION = `Creates or updates a Space: a room or area of a Property, s
 
 Give the Space's name, and \`property\` for the Property it is at. With no \`property\` it is the one Current property, and when there is not exactly one, the error lists the Properties to choose from. A Property has one Space for each name, whatever the name's case, which is ignored for the letters a to z. So without an id, the name says which Space it is: if the Property already has one by that name it is updated, and otherwise a new one is created. With an id, the Space with that id is updated, and a name is its new name. So to rename a Space, give its id and the new name. A Space does not move to another Property.
 
-The other save tools create a Space on first use, when they name one that is not there yet. This tool is for a Space's facts, and for renaming one.
+The other save tools create a Space on first use, when they name one that is not there yet. Give \`family_members\` only when the User says who uses the Space. Never guess from its name. Using a Space says nothing about who owns the Items in it.
 
 \`data\` is a merge patch, so a save adds to what is there. To record the wall paint, send \`{"paint": {"walls": {"brand": "Sherwin-Williams", "color": "Agreeable Gray", "code": "SW 7029", "sheen": "eggshell"}}}\`, and the size and the other surfaces stay as they are. Paint that is the same in every Space, such as the trim, goes on the Property with save_property. A Space shows it as \`from_property\`. A field that is left out, or sent as null, stays as it is.
 
@@ -47,6 +48,7 @@ export const saveSpace = defineTool({
         "The Property the Space is at, by its id or its name. Leave it out for the one Current property.",
       ),
     ),
+    family_members: familyMemberIds("use this Space"),
     data: optional(
       dataPatch(
         "Facts about the Space: its size as sqft, and paint, flooring, and counters. Paint is an object keyed by surface: walls, trim, ceiling.",
@@ -54,7 +56,7 @@ export const saveSpace = defineTool({
     ),
   }),
   annotations: SAVE_ANNOTATIONS,
-  run: ({ id, name, property: given, data }) =>
+  run: ({ id, name, property: given, family_members, data }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
 
@@ -95,6 +97,8 @@ export const saveSpace = defineTool({
       });
 
       const step = yield* id === undefined ? byName : byId(id);
-      return { ...(yield* runSave([step])), record: yield* readRecord("space", step.id) };
+      const familyLinks = yield* familyLinksFor(family_members ?? []);
+      const links = yield* familyLinks(step, "family_members", family_members);
+      return { ...(yield* runSave([step, ...links])), record: yield* readRecord("space", step.id) };
     }),
 });

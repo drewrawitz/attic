@@ -11,10 +11,13 @@ const JSON_COLUMNS = new Set([
   "categories",
   // get_record: the lists that hang off a record.
   "extra_categories",
+  "owners",
+  "family_members",
   "schedules",
   "work",
   "projects",
   "quotes",
+  "dishes",
   "notes",
   "attached_to",
   "changes",

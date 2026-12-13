@@ -67,7 +67,15 @@ test(
       optional({ type: "array", items: { type: "string", enum: [field] } });
 
     const inputs: Record<string, { properties: Fields; required?: string[] }> = {
-      save_space: { properties: { id: text, name: text, property: text, data } },
+      save_space: {
+        properties: {
+          id: text,
+          name: text,
+          property: text,
+          data,
+          family_members: optional({ type: "array", items: { type: "string" }, maxItems: 50 }),
+        },
+      },
       save_vendor: {
         properties: { id: text, name: text, role: text, data, note: text, clear: clear("role") },
       },
@@ -360,4 +368,6 @@ test(
       );
     }),
   ),
+  // Two local Worker restarts plus the database setup and cleanup can exceed five seconds.
+  { timeout: 10_000 },
 );

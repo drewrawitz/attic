@@ -27,7 +27,7 @@ const HOUSEHOLD_TYPES = [
   "schedule",
   "note",
 ];
-const TYPES = [...HOUSEHOLD_TYPES, "restaurant", "family_member"];
+const TYPES = [...HOUSEHOLD_TYPES, "restaurant", "family_member", "dish"];
 
 test(
   "a signed-in client is told what get_record takes, and that it only reads",
@@ -83,6 +83,7 @@ test(
       category_id: "appliances",
       category: "Appliances",
       extra_categories: [],
+      owners: [],
       acquired_on: "2022-06-03",
       price: 2199,
       vendor_id: "seed-vendor-appliance-barn",

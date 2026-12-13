@@ -70,6 +70,7 @@ test(
       scope: optional({ type: "string", enum: ["fixture", "belonging"] }),
       category: text,
       extra_categories: optional({ type: "array", items: { type: "string" } }),
+      owners: optional({ type: "array", items: { type: "string" }, maxItems: 50 }),
       acquired_on: text,
       price: amount,
       bought_from: text,
@@ -452,4 +453,6 @@ test(
       );
     }),
   ),
+  // Two local Worker restarts plus the database setup and cleanup can exceed five seconds.
+  { timeout: 10_000 },
 );
