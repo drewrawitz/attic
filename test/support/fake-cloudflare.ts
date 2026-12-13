@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { serve } from "./stand-in.ts";
 
@@ -22,6 +22,25 @@ export interface ExportBehavior {
   readonly hangsUpOn?: "call" | "download";
 }
 
+// A file in the stand-in's bucket.
+export interface StoredFile {
+  readonly key: string;
+  readonly body: Uint8Array;
+  // The type it was stored with. A file stored with none has no `http_metadata`.
+  readonly type?: string;
+  // Its ETag, when it is not the MD5 of its body, as for a file uploaded in parts.
+  readonly etag?: string;
+}
+
+// What the stand-in's bucket holds and does, until it is told otherwise.
+export interface BucketBehavior {
+  readonly files: ReadonlyArray<StoredFile>;
+  // How many files a page of the list holds at the most. Cloudflare's own cap is 1000.
+  readonly pageSize?: number;
+  // The key of a file that comes down with a byte changed.
+  readonly damaged?: string;
+}
+
 const MALFORMED = {
   success: false,
   errors: [{ code: 7400, message: "The request is malformed" }],
@@ -41,6 +60,10 @@ const bodyOf = async (request: IncomingMessage) => {
 // holds the Worker to what Cloudflare would: the token, a body that asks to poll, and on every
 // call after the first the bookmark the first one was given. The answers are in the words of
 // Cloudflare's API reference for the call.
+//
+// It also stands in for the two calls a backup by hand makes to read R2 (ADR 0018): the list
+// of the objects in a bucket, a page at a time, and the download of one. The list leaves out
+// `result_info` on its last page, as Cloudflare does.
 export const startFakeCloudflare = async (token: string) => {
   let behavior: ExportBehavior = { sql: "" };
   // The export that is running: its bookmark, and how many more times it is not done.
@@ -48,6 +71,8 @@ export const startFakeCloudflare = async (token: string) => {
   let signedAddress: string | undefined;
   const calls: { account: string; database: string; body: Record<string, unknown> }[] = [];
   let downloads = 0;
+  let bucket: BucketBehavior = { files: [] };
+  const buckets: string[] = [];
 
   const { origin, close } = await serve((request, response) => {
     const send = (status: number, value: unknown) => {
@@ -136,6 +161,58 @@ export const startFakeCloudflare = async (token: string) => {
         return response.end(sql);
       }
 
+      const objectsOf =
+        /^\/client\/v4\/accounts\/[^/]+\/r2\/buckets\/([^/]+)\/objects(?:\/(.+))?$/.exec(
+          url.pathname,
+        );
+      if (request.method === "GET" && objectsOf !== null) {
+        if ((request.headers.authorization ?? "") !== `Bearer ${token}`) {
+          return send(403, {
+            success: false,
+            errors: [{ code: 10000, message: "Authentication error" }],
+            messages: [],
+            result: null,
+          });
+        }
+        buckets.push(decodeURIComponent(objectsOf[1]!));
+        const key = objectsOf[2] === undefined ? undefined : decodeURIComponent(objectsOf[2]);
+        if (key === undefined) {
+          const start = Number(url.searchParams.get("cursor") ?? "0");
+          const size = Math.min(
+            Number(url.searchParams.get("per_page") ?? "1000"),
+            bucket.pageSize ?? 1000,
+          );
+          const page = bucket.files.slice(start, start + size);
+          const more = start + size < bucket.files.length;
+          return send(200, {
+            success: true,
+            errors: [],
+            messages: [],
+            result: page.map((file) => ({
+              key: file.key,
+              size: file.body.length,
+              etag: file.etag ?? createHash("md5").update(file.body).digest("hex"),
+              last_modified: "2026-11-05T04:05:41.596Z",
+              ...(file.type === undefined ? {} : { http_metadata: { contentType: file.type } }),
+              storage_class: "Standard",
+            })),
+            ...(more
+              ? {
+                  result_info: { cursor: String(start + size), is_truncated: true, per_page: size },
+                }
+              : {}),
+          });
+        }
+        const file = bucket.files.find((stored) => stored.key === key);
+        if (file === undefined) {
+          return send(404, { success: false, errors: [{ code: 10007, message: "Not found" }] });
+        }
+        const body = Buffer.from(file.body);
+        if (bucket.damaged === key) body[0] = (body[0] ?? 0) ^ 0xff;
+        response.writeHead(200, { "content-type": file.type ?? "application/octet-stream" });
+        return response.end(body);
+      }
+
       return send(404, { success: false, errors: [{ code: 7003, message: "Not found" }] });
     })();
   });
@@ -154,6 +231,13 @@ export const startFakeCloudflare = async (token: string) => {
     calls: calls as ReadonlyArray<(typeof calls)[number]>,
     // How many times the signed address was read since `exportsWill`.
     downloads: () => downloads,
+    // Sets what the bucket holds and does from here on, and forgets the buckets asked for.
+    bucketWill: (next: BucketBehavior) => {
+      bucket = next;
+      buckets.length = 0;
+    },
+    // The name of the bucket each call to R2 was for, since `bucketWill`.
+    buckets: buckets as ReadonlyArray<string>,
     // The signed address the last finished export handed back.
     signedAddress: () => signedAddress,
     close,
