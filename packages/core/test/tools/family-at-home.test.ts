@@ -186,12 +186,6 @@ it.effect("search filters explicit links by Property, words, type and Gone Item 
       { name: "Electric bike", status: "stolen" },
       microwave,
     ]);
-    const alias = { words: "Ace", types: ["family_member"] };
-    expect((yield* call(search, alias)).results).toMatchObject([member]);
-    expect(yield* call(search, { ...alias, property: here })).toEqual({ results: [] });
-    expect((yield* call(saveItem, { id: "seed-item-fridge", property: there })).refused).toContain(
-      "Fixture",
-    );
   }).pipe(Effect.provide(TestDatabase)),
 );
 

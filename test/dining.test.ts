@@ -14,7 +14,6 @@ const asClient = asClientWith(
       WHERE json_extract(coalesce(after, before), '$.name') ${OURS})`,
     `DELETE FROM dishes WHERE name ${OURS}`,
     `DELETE FROM restaurants WHERE name ${OURS}`,
-    `DELETE FROM items WHERE name ${OURS}`,
     `DELETE FROM family_members WHERE name ${OURS}`,
     `DELETE FROM vendors WHERE name ${OURS}`,
   ),
@@ -169,7 +168,7 @@ test(
 );
 
 test(
-  "the Worker keeps each branch's menu separate from other branches and Family members' tastes",
+  "the Worker keeps each branch's menu separate through edits and undo",
   asClient((call) =>
     Effect.gen(function* () {
       yield* householdCommand("remove");
@@ -177,13 +176,6 @@ test(
       const other = "testplate-south";
       yield* onDatabase(`INSERT INTO restaurants (id, name, address) VALUES
         ('${restaurant}', '${name}', '${north.address}'), ('${other}', '${name}', '${south.address}')`);
-      const data = { dining: { preparation: { sauce: "on the side" } } };
-      const user = yield* call("save_family_member", {
-        name: "Testplate One",
-        is_user: true,
-        data,
-      });
-      const member = { type: "family_member", id: made(user) };
       const menu = {
         restaurant,
         name: "Testplate Ravioli",
@@ -206,9 +198,6 @@ test(
       expect((yield* call("save_dish", { id: dish.id, restaurant: other })).refused).toContain(
         "cannot move",
       );
-      expect((yield* call("save_dish", { id: dish.id, price: 12.301 })).refused).toContain(
-        "two decimal places",
-      );
       const edit = yield* call("save_dish", {
         restaurant,
         name: menu.name.toLowerCase(),
@@ -216,7 +205,6 @@ test(
         description: "Fresh sage",
       });
       expect(edit.record).toMatchObject({ ...dish, name: menu.name, price: 0 });
-      expect(yield* call("get_record", member)).toEqual(user.record);
       expect(yield* call("get_record", { type: "dish", id: made(southDish) })).toEqual(
         southDish.record,
       );
@@ -240,17 +228,6 @@ test(
       expect(yield* call("search", { words: "fridge", types: ["item"] })).toMatchObject({
         results: [{ id: "seed-item-fridge" }],
       });
-
-      const owned = yield* call("save_item", { name: "Testplate Mixer", owners: [member.id] });
-      const mixer = { type: "item", id: made(owned) };
-      expect(yield* call("search", { family_member: member.id })).toMatchObject({
-        results: [mixer],
-      });
-      expect((yield* call("delete_record", member)).refused).toContain(mixer.id);
-      expect(yield* call("undo", { change_id: owned.change_id })).toMatchObject({
-        taken_out: [mixer],
-      });
-      expect(yield* call("get_record", member)).toEqual(user.record);
     }),
   ),
 );

@@ -5,7 +5,7 @@ import { GONE_STATUSES } from "../../src/item.ts";
 import { SHAPES } from "../../src/records.ts";
 import { getSchema } from "../../src/tools/get-schema.ts";
 import { call } from "../call.ts";
-import { checkList, migrations, TestDatabase } from "../TestDatabase.ts";
+import { checkList, migratedSchema, migrations, TestDatabase } from "../TestDatabase.ts";
 
 interface Definition {
   readonly name: string;
@@ -39,20 +39,15 @@ const names = (definitions: ReadonlyArray<Definition>) =>
 it.effect("get_schema returns every table and view left after migrations, and no others", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const schema = yield* sql<{ type: string; name: string }>`
-      SELECT type, name FROM sqlite_schema WHERE type IN ('table', 'view') ORDER BY name`;
+    const expected = yield* migratedSchema;
     // D1 and Alchemy keep tables of their own beside Attic's.
     yield* sql`CREATE TABLE _cf_METADATA (key INTEGER PRIMARY KEY, value BLOB)`;
     yield* sql`CREATE TABLE __alchemy_migrations (id INTEGER PRIMARY KEY, hash TEXT NOT NULL)`;
 
     const { tables, views } = yield* published;
 
-    expect(names(tables)).toEqual(
-      schema.filter((row) => row.type === "table").map((row) => row.name),
-    );
-    expect(names(views)).toEqual(
-      schema.filter((row) => row.type === "view").map((row) => row.name),
-    );
+    expect(names(tables)).toEqual(expected.tables);
+    expect(names(views)).toEqual(expected.views);
     expect(tables.find(({ name }) => name === "properties")?.sql).toMatch(
       /^CREATE TABLE properties \(\n {2}id {10}TEXT PRIMARY KEY,/,
     );

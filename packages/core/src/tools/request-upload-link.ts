@@ -115,17 +115,7 @@ export const requestUploadLink = defineTool({
       const plans = yield* planEvery(
         entries,
         Effect.fnUntraced(function* (file: Entry) {
-          const {
-            label,
-            title,
-            kind,
-            date,
-            total,
-            vendor,
-            text,
-            attach_to,
-            property: given,
-          } = file;
+          const { label, title, kind, total, attach_to, property: given } = file;
           if (title === undefined || kind === undefined) {
             return yield* new ToolError({
               message: "Give a title and kind, or a list in `files`.",
@@ -155,10 +145,10 @@ export const requestUploadLink = defineTool({
           const request = {
             title,
             kind,
-            ...(date === undefined ? {} : { doc_date: date }),
-            ...(total === undefined ? {} : { total_cents: inCents(total) }),
-            ...(vendor === undefined ? {} : { vendor }),
-            ...(text === undefined ? {} : { text }),
+            doc_date: file.date,
+            total_cents: total === undefined ? undefined : inCents(total),
+            vendor: file.vendor,
+            text: file.text,
             attach_to: attached.map(({ type, id }) => ({ type, id })),
             property_id: property?.id ?? null,
           };

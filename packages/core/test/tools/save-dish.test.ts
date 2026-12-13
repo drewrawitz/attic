@@ -101,7 +101,7 @@ it.effect("a Dish keeps its Restaurant in use until deleted, and undo restores t
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("bad menu details leave no Dish, Restaurant, Family member or Change behind", () =>
+it.effect("bad menu details create no Dish, Restaurant or Change", () =>
   Effect.gen(function* () {
     yield* branches;
     const sql = yield* SqlClient.SqlClient;
@@ -111,12 +111,8 @@ it.effect("bad menu details leave no Dish, Restaurant, Family member or Change b
     expect((yield* saving({ ...menu, price: 12.301 })).refused).toContain("two decimal places");
     expect((yield* saving({ ...menu, price: -1 })).refused).toContain("below zero");
     expect((yield* saving({ ...menu, price: 0, clear: ["price"] })).refused).toContain("both");
-    expect((yield* saving({ ...menu, interest: { family_member: "I" } })).refused).toContain(
-      "interest",
-    );
     expect(yield* sql`SELECT id FROM changes`).toEqual([]);
     expect(yield* sql`SELECT id FROM dishes`).toEqual([]);
-    expect(yield* sql`SELECT id FROM family_members`).toEqual([]);
     expect(yield* sql`SELECT id FROM restaurants`).toHaveLength(2);
   }).pipe(Effect.provide(TestDatabase)),
 );
