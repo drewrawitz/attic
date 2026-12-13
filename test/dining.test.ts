@@ -331,18 +331,25 @@ test(
       );
       expect(yield* call("get_record", visit)).toEqual(record);
 
+      const menu = { description: "Testplate house special", price: 11.95 };
+      const selected = { type: "dish", id: links[0].dish_id };
       const edit = yield* call("log_visit", {
         id: visit.id,
         notes: "Testplate corrected",
-        orders: [{ id, name: orders[0].name, ordered_by: [kit, "I"], tasted_by: [] }],
+        orders: [{ id, name: orders[0].name, menu, ordered_by: [kit, "I"], tasted_by: [] }],
       });
+      expect(yield* call("get_record", selected)).toMatchObject(menu);
       expect(yield* call("get_record", order)).toMatchObject({
         dish_id: links[0].dish_id,
         ordered_by: [{ id: kit }, { id: user }],
         tasted_by: [],
         price: 12.3,
       });
-      expect((yield* call("undo", { change_id: edit.change_id })).restored).toHaveLength(2);
+      expect((yield* call("undo", { change_id: edit.change_id })).restored).toHaveLength(3);
+      expect(yield* call("get_record", selected)).toMatchObject({
+        price: orders[0].price,
+        description: orders[0].description,
+      });
       const removed = yield* call("delete_record", visit);
       expect(removed.removed).toHaveLength(51);
       expect(yield* call("get_record", dish)).toMatchObject(dish);
@@ -390,6 +397,7 @@ test(
           },
           {
             name: "Testplate Ravioli",
+            menu: { description: "Pumpkin ravioli with sage butter" },
             ordered_by: [kit],
             tasted_by: ["I"],
             reviews: [{ family_member: "I", observations: "loved it" }],
@@ -425,7 +433,11 @@ test(
       expect(saved.created).toHaveLength(13);
       const record = saved.record as Fields;
       const visit = { type: "visit", id: record.id };
-      const [salmon, ravioli, calamari] = saved.orders as { id: string }[];
+      const [salmon, ravioli, calamari] = saved.orders as { id: string; dish_id: string }[];
+      expect(yield* call("get_record", { type: "dish", id: ravioli.dish_id })).toMatchObject({
+        description: "Pumpkin ravioli with sage butter",
+        price: null,
+      });
       const mine = { family_member_id: user, family_member: "Testplate Max" };
       expect(record.reviews).toMatchObject([{ ...mine, rating: 5, repeat: "no" }]);
       expect(record.orders).toEqual(
@@ -443,6 +455,7 @@ test(
           }),
           expect.objectContaining({
             id: ravioli.id,
+            price: null,
             tasted_by: [{ id: user, name: mine.family_member }],
             reviews: [
               expect.objectContaining({
