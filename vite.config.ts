@@ -17,7 +17,7 @@ export default defineConfig({
       // A cached command gets no terminal, and `alchemy deploy` needs one to ask before it
       // changes anything. A deploy must also never be replayed from the cache.
       dev: { command: "alchemy dev", cache: false },
-      deploy: { command: "alchemy deploy --stage prod", cache: false },
+      deploy: { command: "node deploy.ts", cache: false },
       // The made-up household in household/, into a stage's database and out of it again:
       // `vp run household:load --stage <stage>`. Each is a deploy of a stack that holds one
       // Action. `--force` runs the Action every time. Without it, Alchemy skips one whose
@@ -34,8 +34,6 @@ export default defineConfig({
       "backup:keygen": { command: "node backup/keygen.ts", cache: false },
     },
   },
-  // The root tests run the stack in alchemy.run.ts on local simulators, all but one file, which
-  // calls the code that runs the nightly chores. Each package has its own.
   // The files that run the Worker share one stage, one Worker, and one port, and one of them
   // changes the Worker's settings, so the files run one after another.
   test: {

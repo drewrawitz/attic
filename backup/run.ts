@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { isReference, unresolvedReference } from "../one-password.ts";
 import { BackupFailure, takeBackup } from "./backup.ts";
 
 // `vp run backup`: a backup of the stage `vp run deploy` deploys, into ATTIC_BACKUP_DIR
@@ -17,6 +18,11 @@ const stop = (message: string): never => {
 
 const env = join(ROOT, ".env");
 if (existsSync(env)) process.loadEnvFile(env);
+
+// A setting that is a 1Password reference means the command was not run under `op run`.
+for (const name of ["CLOUDFLARE_API_TOKEN", "ATTIC_BACKUP_DIR", "ATTIC_BACKUP_RECIPIENT"]) {
+  if (isReference(process.env[name] ?? "")) stop(unresolvedReference(name));
+}
 
 const folderSetting = process.env.ATTIC_BACKUP_DIR?.trim() ?? "";
 if (folderSetting === "") {

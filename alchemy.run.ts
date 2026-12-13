@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import { isReference, unresolvedReference } from "./one-password.ts";
 
 // Attic's infrastructure. Alchemy only declares resources here (ADR 0005). The Worker itself
 // is the plain module in apps/server, and it reads these bindings from its `env`.
@@ -53,9 +54,14 @@ const CLOUDFLARE_API_URL = "https://api.cloudflare.com/client/v4";
 const notUsable = (message: string) =>
   Effect.fail(new Config.ConfigError(new ConfigProvider.SourceError({ message })));
 
+// A setting that is a 1Password reference stops here too, so it is never bound as the value.
+const notReference = (name: string) => (given: string) =>
+  isReference(given) ? notUsable(unresolvedReference(name)) : Effect.succeed(given);
+
 // A setting that may be left out. Unset and empty mean the same.
 const optional = (name: string) =>
   Config.String(name).pipe(
+    Config.mapEffect(notReference(name)),
     Config.withDefault(""),
     Config.map((given) => given.trim()),
   );
@@ -176,7 +182,9 @@ export const Worker = Cloudflare.Worker(
     // A deploy fails without the sign-in settings, since nobody could get in. `alchemy dev`
     // and the tests start without them, and the sign-in page then says which one is missing.
     const setting = (name: string) =>
-      dev ? Config.String(name).pipe(Config.withDefault("")) : Config.NonEmptyString(name);
+      dev
+        ? Config.String(name).pipe(Config.mapEffect(notReference(name)), Config.withDefault(""))
+        : Config.NonEmptyString(name).pipe(Config.mapEffect(notReference(name)));
     const secret = (name: string) => setting(name).pipe(Config.map(Redacted.make));
     // Only dev mode reads another address for Google or for Cloudflare's API, which is how
     // the tests stand in for them. A deploy always binds their own.

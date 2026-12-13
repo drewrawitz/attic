@@ -21,9 +21,10 @@ Attic has no app. Your own AI clients connect to a remote MCP server on Cloudfla
   The rules about what a save names are each in one place too. `src/property.ts` works out the Current property, with today's date in the configured timezone. `src/space.ts` and `src/vendor.ts` find a Space or a Vendor by its name, or create it on first use. `src/category.ts` finds a Category, or lists the closest matches. `src/project.ts` finds a Project by its id. `src/note.ts` writes the optional Note of a save. `src/money.ts` takes an amount in dollars, stores it as cents, and writes one out in the configured currency.
 - `alchemy.run.ts` declares the Cloudflare resources: the Worker and its Cron Trigger, the D1 database, the R2 bucket, and the KV namespace.
 - `migrations/` is the database schema. It is applied on every deploy, and to the local database on every start.
-- `test/` runs the stack in `alchemy.run.ts` on local simulators. Two files there run no stack: one calls the code that runs the nightly chores, and one takes a [backup by hand](#backup-by-hand) from a stand-in for Cloudflare's API.
+- `test/` runs the stack in `alchemy.run.ts` on local simulators. Tests for the deploy command, nightly chores and [backup by hand](#backup-by-hand) also run without a stack.
 - `household/` is a made-up household: one small set of records that the tests of the read tools share, and two commands that load it into a stage's database and remove it again.
 - `backup/` is `vp run backup`, which takes a [backup by hand](#backup-by-hand) of the database and the files.
+- `deploy.ts` runs Alchemy through the [1Password CLI](#keeping-secrets-in-1password) when needed. `one-password.ts` checks for references that are still unresolved.
 - `docs/adr/` records decisions and the reasons behind them.
 - `GLOSSARY.md` is the vocabulary used in code and docs.
 
@@ -157,6 +158,32 @@ To deploy a second copy next to the first, pick another stage. Its Worker is nam
 ```bash
 vp exec alchemy deploy --stage staging
 ```
+
+### Keeping secrets in 1Password
+
+`.env` holds two secrets as plain text: `CLOUDFLARE_API_TOKEN`, which can deploy and read everything in the account, and `GOOGLE_CLIENT_SECRET`. With [1Password's CLI](https://developer.1password.com/docs/cli/), each can stay in 1Password, and `.env` holds only a reference to it. Nothing in Attic needs this: a value in `.env` works as before.
+
+1. Install the CLI, such as with `brew install --cask 1password-cli`, and turn on its integration with the 1Password app (Settings, Developer, Integrate with 1Password CLI). Then each command asks for your fingerprint or password before it reads a secret.
+2. Save each secret in an item in 1Password, and put a reference to it in `.env` in place of its value. 1Password's "Copy Secret Reference" gives one, such as:
+
+   ```bash
+   CLOUDFLARE_API_TOKEN="op://Private/Attic/cloudflare-token"
+   GOOGLE_CLIENT_SECRET="op://Private/Attic/google-client-secret"
+   ```
+
+3. Deploy as usual:
+
+   ```bash
+   vp run deploy
+   ```
+
+If a setting in `.env` needs 1Password, `vp run deploy` starts `op run` for you. Approve the 1Password prompt, then review Alchemy's plan as usual. Values already set in your shell take precedence over `.env`. If the CLI is missing or you cancel, the deploy stops.
+
+For interactive approval, Alchemy needs a direct connection to your terminal. The deploy command uses `op run --no-masking` in that case, so 1Password won't hide secrets if a tool prints them. Check terminal output before sharing it. Redirecting output or passing `--no-input` keeps masking on.
+
+For development or a manual backup that needs a reference, use `op run --env-file .env -- vp run dev` or `op run --env-file .env -- vp run backup`.
+
+Any setting can be a reference. The age private key that opens a backup can stay in 1Password the same way, as [Encrypting backups](#encrypting-backups) shows. Leave `OP_SERVICE_ACCOUNT_TOKEN` unset: a service account reads secrets with no fingerprint, so any program on the machine could.
 
 ### Backup by hand
 
