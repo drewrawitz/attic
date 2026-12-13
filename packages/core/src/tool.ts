@@ -29,7 +29,9 @@ export class ToolError extends Data.TaggedError("ToolError")<{ readonly message:
 const whereIdsAre = (type: Parameters<typeof term>[0]) =>
   type === "quote"
     ? "A Quote's id is in the record of its Project, which get_record returns."
-    : "Ids come from search and from the records get_record returns.";
+    : type === "review"
+      ? "Find Review ids with get_record on the Order or Visit."
+      : "Ids come from search and from the records get_record returns.";
 
 /**
  * The error for a record that is not there. It names the type and the id that was given, and

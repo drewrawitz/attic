@@ -28,9 +28,9 @@ import { compact, jsonRows, rowsIn } from "../sql.ts";
 import { defineTool, noRecord, optional, ToolError, type ToolAnnotations } from "../tool.ts";
 import { stepsAbout, Write, type Step } from "../write.ts";
 
-const DESCRIPTION = `Deletes one record, by its type and its id: an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, a Family member, a Dish, a Visit, or an Order. Deleting is an ordinary part of keeping the record right. Every delete is a Change, and undo puts back what a Change took out, so a delete made by mistake is undone with the \`change_id\` this returns.
+const DESCRIPTION = `Deletes one record, by its type and its id: an Item, Work, a Vendor, a Note, a Category, a Space, a Project, a Quote, a Document, a Restaurant, a Family member, a Dish, a Visit, an Order, or a Review. Deleting is an ordinary part of keeping the record right. Every delete is a Change, and undo puts back what a Change took out, so a delete made by mistake is undone with the \`change_id\` this returns.
 
-Deleting a Visit takes its Orders with it. An Order can also be deleted on its own. Restaurants, Dishes and Family members stay and cannot be deleted while in use.
+Deleting a Visit takes its Orders with it. Reviews go with their Order or Visit. A Document goes too unless another record still links to it. You can also delete a single Order or Review by id. Restaurants, Dishes and Family members stay and cannot be deleted while in use, including a Dish with a menu photo.
 
 Delete a record that should not be there: one made by mistake, a duplicate, or an Item that was returned or thrown away. An Item that was sold, given away, lost, stolen, or destroyed is not deleted. It is kept for its money trail, so give it that \`status\` with save_item instead. An Item that was replaced, such as the old dishwasher, is deleted, and the Work done on it stays as the history of the Property.
 
@@ -144,13 +144,17 @@ interface Collision extends Listed {
 
 const COLLISION_FIELDS = [...LISTED_FIELDS, "holder_id", "holder_name"];
 
+const mergeKey = (way: WayOfUsing) =>
+  way.by === "column" ? way.shape.unique?.find((key) => key.includes(way.column)) : undefined;
+
 // The records that use the record `?1` in one way and would collide with one that uses the
 // replacement `?2`, each with that one, as they are named now. Only a column that no two
 // records can share can make two collide. A link set keeps a record once on its own.
 const collidingIn = (way: WayOfUsing) => {
-  const { table, unique = [] } = way.shape;
-  if (way.by !== "column" || !unique.includes(way.column)) return undefined;
-  const alike = unique
+  const { table } = way.shape;
+  const key = mergeKey(way);
+  if (way.by !== "column" || !key) return undefined;
+  const alike = key
     .filter((column) => column !== way.column)
     .map((column) => `AND holder.${column} = mine.${column}`);
   return `SELECT '${way.type}' AS type, mine.id, ${nameOfRow(way.shape, "mine")} AS name,
@@ -163,10 +167,10 @@ const collidingIn = (way: WayOfUsing) => {
 
 // What the columns no two records of a type can share are called, as an error says them: a
 // Project and a Vendor, for a Quote.
-const sharedByNone = ({ unique = [], pointerColumns }: RecordShape) =>
+const sharedByNone = (way: WayOfUsing) =>
   new Intl.ListFormat("en", { type: "conjunction" }).format(
-    unique.map((column) => {
-      const pointedAt = pointerColumns[column];
+    (mergeKey(way) ?? []).map((column) => {
+      const pointedAt = way.shape.pointerColumns[column];
       return pointedAt === undefined ? column : term(pointedAt);
     }),
   );
@@ -203,11 +207,9 @@ const GOING_TOO: Readonly<
 
 // A Document is `filed` while it is attached to a record. One that would be left attached to
 // nothing goes with the record instead, in the same Change: what it was about is gone. That
-// can happen with a record of a type that takes no replacement. One of the others that has a
-// Document on it is refused, or the Document is pointed at the replacement, and a Property is
-// never deleted.
+// cannot happen with a Dish: a Document on it prevents deleting it.
 const takesDocumentsAlong = (type: Deletable) =>
-  ATTACHABLE.some((attachable) => attachable === type) && !takesReplacement(type);
+  ATTACHABLE.some((attachable) => attachable === type) && !refuseIfUsed(type);
 
 // The Documents that are attached to records in `first_going`, a list of records by type and
 // id, and to nothing else.
@@ -225,7 +227,7 @@ const DOCUMENTS_ON_NOTHING_ELSE = (() => {
 })();
 
 // The types of the records that go when a record of a type does, its own first, and not its
-// Notes: Work and Documents with an Item, and Documents with Work.
+// Notes: for example, Orders and Documents with a Visit.
 const goingTypes = (type: Deletable): ReadonlyArray<RecordType> => {
   const goingToo = GOING_TOO[type];
   return [
@@ -346,6 +348,10 @@ const markingChanged = (
 // deletable record stops the module from loading until this says what to do with it.
 const comingOffTexts = (way: WayOfUsing): ReadonlyArray<StatementText> => {
   if (way.by === "column") {
+    // Reviews go with their target. The normal removal steps delete them first.
+    if (way.type === "review" && (way.targetType === "order" || way.targetType === "visit")) {
+      return [];
+    }
     throw new Error(
       `${way.shape.table} points at a record in ${way.column}, and nothing says what it holds once that record is deleted.`,
     );
@@ -614,8 +620,7 @@ const refuseCollisions = (record: Listed, ways: ReadonlyArray<WayOfUsing>, found
   if (collisions.length === 0) return Effect.void;
   const rules = new Set(
     collisions.map(
-      ({ way }) =>
-        `A ${term(way.type)} cannot have the same ${sharedByNone(way.shape)} as another.`,
+      ({ way }) => `A ${term(way.type)} cannot have the same ${sharedByNone(way)} as another.`,
     ),
   );
   const pairs = collisions.map(
@@ -673,7 +678,8 @@ const deletingAlone = Effect.fnUntraced(function* (type: Deletable, id: string) 
   const going = [record, ...goesToo];
   const idsGoing = (of: RecordType) =>
     JSON.stringify(going.filter((each) => each.type === of).map((each) => each.id));
-  const removed = [...going, ...notes];
+  const reviews = usedBy.filter((each) => each.type === "review");
+  const removed = [...going, ...reviews, ...notes];
   const removedKeys = new Set(removed.map(recordKey));
   return {
     steps: [

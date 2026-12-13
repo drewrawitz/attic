@@ -8,7 +8,7 @@ It starts at home. Save repairs and receipts, appliance models and part numbers,
 
 Attic grows [one domain at a time](docs/adr/0017-one-domain-at-a-time.md). Each family member has one record across domains. You can save how they like their food without giving them access to Attic. Contractors and other service providers have separate Vendor records.
 
-[Dining](https://github.com/drewrawitz/attic/issues/80) also lets you look up or correct an existing Restaurant branch. Adding a Restaurant with its first recorded meal is [planned](https://github.com/drewrawitz/attic/issues/85).
+[Dining](https://github.com/drewrawitz/attic/issues/80) lets you look up a Restaurant branch without saving it. Your first recap adds the branch with the meal. Each person can rate a dish or the whole meal from 1 to 5, including decimals like 3.4, or just say what they thought. Afterward, open one link to file menu pages, plate photos and an optional Receipt. Pick the originals in any order, match them to labels and confirm. The recap stays saved even if you skip the files.
 
 Attic has no app. Your own AI clients connect to a remote MCP server on Cloudflare (Workers, D1, R2, KV). One deployment serves one User.
 

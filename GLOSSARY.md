@@ -102,10 +102,8 @@ _Avoid_: Reservation, session
 One Dish ordered on one Visit, as the menu described and priced it then. A shared plate is one Order. Tasting someone else's food does not make it your Order.
 _Avoid_: Dish, entire meal
 
-### Dining (planned)
-
 **Review**:
-One Family member's opinion of an Order or a Visit. It can include a rating, their own words, or whether they would order it again or return. Two Family members can give different Reviews of the same Order.
+One Family member's opinion of one Order or Visit. A rating (1 through 5, with at most one decimal place), their own words and whether they would order again or return are independent. Someone who only tasted a Dish can review the Order. A Visit rating is an explicit overall opinion.
 _Avoid_: A shared score, an inferred preference
 
 ### Paperwork

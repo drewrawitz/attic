@@ -7,7 +7,9 @@ import { checkSignature } from "../../src/signed-address.ts";
 import { ToolError, type ToolServices } from "../../src/tool.ts";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
 import { getRecord } from "../../src/tools/get-record.ts";
+import { logVisit } from "../../src/tools/log-visit.ts";
 import { receiveFile, requestUploadLink } from "../../src/tools/request-upload-link.ts";
+import { saveDish } from "../../src/tools/save-dish.ts";
 import { saveItem } from "../../src/tools/save-item.ts";
 import { saveProperty } from "../../src/tools/save-property.ts";
 import { search } from "../../src/tools/search.ts";
@@ -236,6 +238,114 @@ it.effect("only an entry of this list can supply a file's details, until the lin
       requests: before.requests + 1,
       changes: before.changes + 2,
     });
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+const restaurant = { name: "Fork and Kite", address: "Sample plaza West" };
+
+it.effect("a menu page can protect a Dish before an Order exists, without a Property", () =>
+  Effect.gen(function* () {
+    yield* todayIs(TODAY);
+    const meal = answer(yield* callAsClient(logVisit, { restaurant }));
+    const branch = (meal.record as { restaurant_id: string }).restaurant_id;
+    const saved = answer(yield* callAsClient(saveDish, { restaurant: branch, name: "Bisque" }));
+    const dish = { type: "dish", id: (saved.record as { id: string }).id };
+    const page = { title: "Lunch menu", kind: "photo", attach_to: [dish] };
+    const asked = yield* requesting(page);
+    expect(asked).toMatchObject({ property: null, attach_to: [{ ...dish, name: "Bisque" }] });
+    const { arrival } = yield* arriving(asked.link as string);
+    if (!arrival.ok) return expect.unreachable();
+    const id = arrival.document_id;
+    expect(yield* getting("dish", dish.id)).toMatchObject({ documents: [{ id }] });
+    expect(answer(yield* callAsClient(deleteRecord, dish)).refused).toContain(id);
+    expect((yield* undoing(saved.change_id as string)).refused).toContain(id);
+    expect(yield* undoing(arrival.change_id!)).toMatchObject({ taken_out: [{ id }] });
+    expect(answer(yield* callAsClient(deleteRecord, dish)).removed).toMatchObject([dish]);
+    const stale = yield* arriving(asked.link as string);
+    expect(stale.stored).toEqual([]);
+    expect(stale.arrival).toMatchObject({ refused: expect.stringContaining("Dish") });
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect(
+  "one link checks each meal target and defaults only household files to the Current property",
+  () =>
+    Effect.gen(function* () {
+      yield* loadHousehold;
+      yield* todayIs(TODAY);
+      const meal = answer(
+        yield* callAsClient(logVisit, { restaurant, orders: [{ name: "Soup" }] }),
+      );
+      const order = { type: "order", id: (meal.orders as [{ id: string }])[0].id };
+      const plate = { title: "Soup", label: "Plate", kind: "photo", attach_to: [order] };
+      const receipt = { ...RECEIPT, label: "Filter" };
+      const before = yield* counting;
+      const invalid = yield* requesting({
+        files: [
+          receipt,
+          { ...plate, vendor: restaurant.name },
+          { ...plate, label: "Room", property: MAPLE.id },
+          { ...plate, label: "Bill", kind: "receipt" },
+          { ...plate, label: "Other", attach_to: [{ type: "visit", id: order.id }] },
+        ],
+      });
+      expect(invalid.refused).toMatch(
+        /files\.1, files\.2: .*property and vendor.*\nfiles\.3: .*Visit.*\nfiles\.4: .*no Visit/,
+      );
+      expect(yield* counting).toEqual(before);
+      const asked = yield* requesting({ files: [plate, receipt] });
+      expect(asked.files).toMatchObject([{ property: null }, { property: MAPLE }]);
+      const { arrival } = yield* arriving(asked.link as string, { ...PNG, entry: "0" });
+      if (!arrival.ok) return expect.unreachable();
+      expect(yield* getting("document", arrival.document_id)).toMatchObject({
+        property_id: null,
+        vendor_id: null,
+        attached_to: [{ ...order, name: "Soup" }],
+      });
+      expect((yield* undoing(meal.change_id as string)).refused).toContain(arrival.document_id);
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("deleting one Order keeps a shared page and its plate can come back for 30 days", () =>
+  Effect.gen(function* () {
+    yield* todayIs(TODAY);
+    const meal = answer(
+      yield* callAsClient(logVisit, {
+        restaurant,
+        orders: [{ name: "Soup" }, { name: "Tea" }],
+      }),
+    );
+    const [soup, tea] = (meal.orders as { id: string }[]).map(({ id }) => ({ type: "order", id }));
+    const asked = yield* requesting({
+      files: [
+        { title: "Menu", label: "Page", kind: "photo", attach_to: [soup, tea] },
+        { title: "Plate", label: "Bowl", kind: "photo", attach_to: [soup] },
+      ],
+    });
+    const menu = (yield* arriving(asked.link as string, { ...PNG, entry: "0" })).arrival;
+    const plate = (yield* arriving(asked.link as string, {
+      ...PNG,
+      entry: "1",
+      sha256: "b".repeat(64),
+    })).arrival;
+    if (!menu.ok || !plate.ok) return expect.unreachable();
+    const deleted = answer(yield* callAsClient(deleteRecord, soup));
+    expect(deleted).toMatchObject({
+      removed: [soup, { id: plate.document_id }],
+      updated: [{ id: menu.document_id }],
+    });
+    expect((yield* getting("document", menu.document_id)).attached_to).toMatchObject([tea]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE changes SET created_at = '2026-09-11T12:00:00.000Z'`;
+    yield* TestClock.setTime(NOON + 1);
+    expect((yield* undoing(deleted.change_id as string)).refused).toContain("more than 30 days");
+    expect((yield* getting("order", soup.id)).refused).toContain("no Order");
+    yield* todayIs(TODAY);
+    expect(yield* undoing(deleted.change_id as string)).toMatchObject({
+      put_back: [{ id: plate.document_id }, soup],
+      restored: [{ id: menu.document_id }],
+    });
+    expect((yield* getting("document", menu.document_id)).attached_to).toMatchObject([soup, tea]);
   }).pipe(Effect.provide(TestDatabase)),
 );
 

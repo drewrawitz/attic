@@ -16,11 +16,12 @@ export const RECORD_TYPES = [
   "quote",
   "work",
   "note",
-  "document",
   "restaurant",
   "dish",
   "visit",
   "order",
+  "review",
+  "document",
 ] as const;
 
 export type RecordType = (typeof RECORD_TYPES)[number];
@@ -121,17 +122,17 @@ export interface RecordShape {
   /** How the record is attached to one of several types. A Note is attached this way. */
   readonly attachedBy?: AttachedBy;
   /**
-   * The columns no two records of the type can have the same values in: the name of a
+   * Each set of columns no two records can have the same values in: the name of a
    * Property or a Vendor, the Property and the name of a Space, and the Project and the Vendor
    * of a Quote. The database ignores case in a name.
    */
-  readonly unique?: ReadonlyArray<string>;
+  readonly unique?: ReadonlyArray<ReadonlyArray<string>>;
   /**
    * What those columns hold, in a word, when it is not the record's name: a Document's file.
    * Two Documents can have one title, so an error that says one would have the other's name
    * would be wrong.
    */
-  readonly uniqueHolds?: "file" | "name and address";
+  readonly uniqueHolds?: "file" | "name and address" | "reviewer and target";
   /** A separate UNIQUE column that only one row may set. Other rows leave it null. */
   readonly uniqueFlag?: string;
 }
@@ -166,7 +167,7 @@ export const SHAPES = {
     links: [],
     namedBy: "name",
     pointerColumns: {},
-    unique: ["name"],
+    unique: [["name"]],
   },
   family_member: {
     table: "family_members",
@@ -174,7 +175,7 @@ export const SHAPES = {
     links: [],
     namedBy: "name",
     pointerColumns: {},
-    unique: ["name"],
+    unique: [["name"]],
     uniqueFlag: "is_user",
   },
   space: {
@@ -183,7 +184,7 @@ export const SHAPES = {
     links: [familyLink("family_members", "space_family_members", "space_id")],
     namedBy: "name",
     pointerColumns: { property_id: "property" },
-    unique: ["property_id", "name"],
+    unique: [["property_id", "name"]],
   },
   vendor: {
     table: "vendors",
@@ -191,7 +192,7 @@ export const SHAPES = {
     links: [],
     namedBy: "name",
     pointerColumns: {},
-    unique: ["name"],
+    unique: [["name"]],
   },
   category: {
     table: "categories",
@@ -281,7 +282,7 @@ export const SHAPES = {
     namedBy: { columns: ["vendor_id", "project_id"], between: " for " },
     pointerColumns: { project_id: "project", vendor_id: "vendor" },
     // A Project has one Quote from each Vendor.
-    unique: ["project_id", "vendor_id"],
+    unique: [["project_id", "vendor_id"]],
   },
   work: {
     table: "work",
@@ -325,6 +326,84 @@ export const SHAPES = {
       follows: "property_id",
     },
   },
+  restaurant: {
+    table: "restaurants",
+    columns: ["id", "name", "address", "data", "created_at", "updated_at"],
+    links: [],
+    namedBy: "name",
+    pointerColumns: {},
+    unique: [["name", "address"]],
+    uniqueHolds: "name and address",
+  },
+  dish: {
+    table: "dishes",
+    columns: [
+      "id",
+      "restaurant_id",
+      "name",
+      "description",
+      "price_cents",
+      "data",
+      "created_at",
+      "updated_at",
+    ],
+    links: [],
+    namedBy: "name",
+    pointerColumns: { restaurant_id: "restaurant" },
+    unique: [["restaurant_id", "name"]],
+  },
+  visit: {
+    table: "visits",
+    columns: ["id", "restaurant_id", "date", "kind", "notes", "data", "created_at", "updated_at"],
+    links: [familyLink("attendees", "visit_attendees", "visit_id")],
+    namedBy: "date",
+    pointerColumns: { restaurant_id: "restaurant" },
+  },
+  order: {
+    table: "orders",
+    columns: [
+      "id",
+      "visit_id",
+      "dish_id",
+      "name",
+      "description",
+      "price_cents",
+      "modifications",
+      "data",
+      "created_at",
+      "updated_at",
+    ],
+    links: [
+      familyLink("ordered_by", "order_members", "order_id"),
+      familyLink("tasted_by", "order_tasters", "order_id"),
+    ],
+    // The Dish identifies the Order even when its historical menu name is unknown.
+    namedBy: { columns: ["dish_id"], between: "" },
+    pointerColumns: { visit_id: "visit", dish_id: "dish" },
+  },
+  review: {
+    table: "reviews",
+    columns: [
+      "id",
+      "family_member_id",
+      "order_id",
+      "visit_id",
+      "rating",
+      "observations",
+      "repeat",
+      "data",
+      "created_at",
+      "updated_at",
+    ],
+    links: [],
+    namedBy: { columns: ["family_member_id"], between: "" },
+    pointerColumns: { family_member_id: "family_member", order_id: "order", visit_id: "visit" },
+    unique: [
+      ["order_id", "family_member_id"],
+      ["visit_id", "family_member_id"],
+    ],
+    uniqueHolds: "reviewer and target",
+  },
   document: {
     table: "documents",
     columns: [
@@ -356,69 +435,14 @@ export const SHAPES = {
         from: "document_id",
         to: "entity_id",
         typeColumn: "entity_type",
-        of: ["property", "space", "vendor", "item", "project", "work"],
+        of: ["property", "space", "vendor", "item", "project", "work", "dish", "order", "visit"],
       },
     ],
     namedBy: "title",
     pointerColumns: { property_id: "property", vendor_id: "vendor" },
     // The same file is never stored twice.
-    unique: ["sha256"],
+    unique: [["sha256"]],
     uniqueHolds: "file",
-  },
-  restaurant: {
-    table: "restaurants",
-    columns: ["id", "name", "address", "data", "created_at", "updated_at"],
-    links: [],
-    namedBy: "name",
-    pointerColumns: {},
-    unique: ["name", "address"],
-    uniqueHolds: "name and address",
-  },
-  dish: {
-    table: "dishes",
-    columns: [
-      "id",
-      "restaurant_id",
-      "name",
-      "description",
-      "price_cents",
-      "data",
-      "created_at",
-      "updated_at",
-    ],
-    links: [],
-    namedBy: "name",
-    pointerColumns: { restaurant_id: "restaurant" },
-    unique: ["restaurant_id", "name"],
-  },
-  visit: {
-    table: "visits",
-    columns: ["id", "restaurant_id", "date", "kind", "notes", "data", "created_at", "updated_at"],
-    links: [familyLink("attendees", "visit_attendees", "visit_id")],
-    namedBy: "date",
-    pointerColumns: { restaurant_id: "restaurant" },
-  },
-  order: {
-    table: "orders",
-    columns: [
-      "id",
-      "visit_id",
-      "dish_id",
-      "name",
-      "description",
-      "price_cents",
-      "modifications",
-      "data",
-      "created_at",
-      "updated_at",
-    ],
-    links: [
-      familyLink("ordered_by", "order_members", "order_id"),
-      familyLink("tasted_by", "order_tasters", "order_id"),
-    ],
-    // The Dish identifies the Order even when its historical menu name is unknown.
-    namedBy: { columns: ["dish_id"], between: "" },
-    pointerColumns: { visit_id: "visit", dish_id: "dish" },
   },
 } as const satisfies Readonly<Record<RecordType, RecordShape>>;
 

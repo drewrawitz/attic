@@ -144,14 +144,25 @@ type UploadRequest =
 
 export const ENTRY_HEADER = "x-upload-entry";
 
-// The records a list asks for, each with the name it has now, or null when it is not there.
-// A Document can be attached to six types, and D1 takes at most five SELECTs in one UNION
-// (ADR 0006), so the name is found by a CASE over the type.
+// Use the same label on the upload page and in get_record. As in search, prefer the name
+// on that meal's menu and fall back to the Dish when the Order has no recorded name.
+export const attachmentName = (type: string, id: string) => {
+  const names = ATTACHABLE.map((each) => {
+    const name =
+      each === "order"
+        ? `(SELECT coalesce(serving.name, dish.name) FROM orders AS serving
+             JOIN dishes AS dish ON dish.id = serving.dish_id WHERE serving.id = ${id})`
+        : nameInTable(each, id);
+    return `WHEN '${each}' THEN ${name}`;
+  });
+  return `CASE ${type} ${names.join(" ")} END`;
+};
+
+// The records a list asks for, each with its name, or null when it is not there.
 const ATTACHED_TO_NOW = (() => {
   const type = "json_extract(wanted.value, '$.type')";
   const id = "json_extract(wanted.value, '$.id')";
-  const names = ATTACHABLE.map((each) => `WHEN '${each}' THEN ${nameInTable(each, id)}`);
-  return `SELECT ${type} AS type, ${id} AS id, CASE ${type} ${names.join(" ")} END AS name
+  return `SELECT ${type} AS type, ${id} AS id, ${attachmentName(type, id)} AS name
             FROM json_each(?) AS wanted
            ORDER BY wanted.key`;
 })();

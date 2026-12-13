@@ -36,6 +36,7 @@ An undo is refused, and nothing is written, when it would lose something, or lea
 - A record it would bring back pointed at one that is not there now, such as an Item whose Vendor was taken out by another undo. The error says which record is missing and which Change took it out. Undo that Change first.
 - A record it would bring back had a name that another record has now, where no two can share one: a Property, a Vendor, a Family member, a Restaurant at its address, a Space at its Property, or a Quote, of which a Project has one from each Vendor. The error names both. Rename the other record first, or undo the Change that made it.
 - Two Family members would represent the User. Set \`is_user\` to false on the other Family member first.
+- A Family member already has a different Review of the same Order or Visit. Undo the newer Review first.
 - A Category it would bring back would be under one that is under it, however far down, which is a loop: its parent was cleared, that parent was put under it, and the clearing is being undone. The error names every Category in the loop. Take one of the others out from under its parent first, with save_category, or undo the Change that put it there.
 - A record it would move back to another Property has had a Note added to it since. A save that moves a record moves its Notes, and an undo would leave this one where it is. The error names the Note and the Change that added it. Undo that Change first, and then this one.
 - A Note it would bring back is on a record that is elsewhere now, so the Note would come back at a Property its record is not at. The error names both, and the Change that moved the record, when one did. Undo that Change first, or move the record back.
@@ -431,9 +432,9 @@ interface NameHeld extends Listed {
 // way it is everywhere else.
 const NAMES_HELD: ReadonlyArray<Read & { readonly type: RecordType }> = EACH_TYPE.flatMap(
   ([type, shape]) => {
-    const { table, unique, uniqueFlag } = shape;
+    const { table, unique = [], uniqueFlag } = shape;
     // A flag is unique on its own, independently of the name. Two nulls never match.
-    const keys = unique === undefined ? [] : [{ columns: unique, flag: "NULL" }];
+    const keys = unique.map((columns) => ({ columns, flag: "NULL" }));
     if (uniqueFlag !== undefined) keys.push({ columns: [uniqueFlag], flag: `'${uniqueFlag}'` });
     return keys.map(({ columns, flag }) => ({
       type,
@@ -644,12 +645,18 @@ const EVERY_READ: ReadonlyArray<ReadAbout> = [
   })),
 ];
 
-// Check the byte budget at module load, with every read included as an upper bound.
-compact(together(EVERY_READ));
-
 // Local D1 refuses all reads together even below the byte limit: the Category walk
 // expands its CTEs in a statement that already names too many tables (ADR 0006).
 const READS_PER_STATEMENT = 10;
+
+// Filtering for a Change can put any ten checks together. Guard the ten largest JSON
+// columns at module load, including their wrappers, rather than a query we never send.
+const encoder = new TextEncoder();
+const longest = EVERY_READ.map((read) => ({
+  read,
+  bytes: encoder.encode(together([read])).length,
+})).sort((a, b) => b.bytes - a.bytes);
+compact(together(longest.slice(0, READS_PER_STATEMENT).map(({ read }) => read)));
 
 /**
  * What blocks an undo that no later Change accounts for. Only the reads that can matter
@@ -720,7 +727,13 @@ const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: Readon
     const shape: RecordShape = SHAPES[type];
     return flag ? "flag" : (shape.uniqueHolds ?? "name");
   });
-  const { flag = [], "name and address": branches = [], file = [], name: byName = [] } = conflicts;
+  const {
+    flag = [],
+    "name and address": branches = [],
+    "reviewer and target": reviews = [],
+    file = [],
+    name: byName = [],
+  } = conflicts;
   const holder = ({ type, holder_id, holder_name }: NameHeld) =>
     named({ type, id: holder_id, name: holder_name });
   yield* refuseFor(
@@ -736,6 +749,10 @@ const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: Readon
         `The ${named(record)} would have the same name and address as the ${holder(record)}.`,
     ),
     "a Restaurant already has that name at that address. Correct the other Restaurant first or undo its Change:",
+  );
+  yield* refuseFor(
+    reviews.map((record) => `The ${named(record)} would duplicate the ${holder(record)}.`),
+    "a Family member already has a Review of this Order or Visit. Undo the Change that made the newer Review first:",
   );
   // A Document's file is not its name, and nothing changes it. So the other Document was made
   // after this one was taken out, by a Change that can be undone first.

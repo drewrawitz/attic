@@ -31,30 +31,33 @@ export const familyFor = Effect.fnUntraced(function* (
   const found =
     ids.length === 0
       ? []
-      : yield* sql<{ id: string; is_user: 1 | null }>`
-    SELECT id, is_user FROM family_members WHERE is_user = 1 OR id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
-  const known = new Set(found.map(({ id }) => id));
+      : yield* sql<{ id: string; name: string; is_user: 1 | null }>`
+    SELECT id, name, is_user FROM family_members WHERE is_user = 1 OR id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+  const known = new Map(found.map((row) => [row.id, row]));
   const user = found.find((row) => row.is_user)?.id;
-  return Effect.fnUntraced(function* (given: readonly string[]) {
-    const members = new Set<string>();
-    for (const ref of given) {
-      const id = by === "id or first person" && firstPerson(ref) ? user : ref;
-      if (id === undefined) {
-        return yield* new ToolError({
-          message:
-            "No Family member represents the User yet. Give a name with is_user: true to save_family_member first.",
-        });
-      }
-      if (!known.has(id)) return yield* noRecord("family_member", id);
-      members.add(id);
+  const member = Effect.fnUntraced(function* (ref: string) {
+    const id = by === "id or first person" && firstPerson(ref) ? user : ref;
+    if (id === undefined) {
+      return yield* new ToolError({
+        message:
+          "No Family member represents the User yet. Give a name with is_user: true to save_family_member first.",
+      });
     }
+    const row = known.get(id);
+    if (!row) return yield* noRecord("family_member", id);
+    return row;
+  });
+  const resolve = Effect.fnUntraced(function* (given: readonly string[]) {
+    const members = new Set<string>();
+    for (const ref of given) members.add((yield* member(ref)).id);
     return [...members];
   });
+  return { member, resolve };
 });
 
 export const familyLinksFor = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
   const sql = yield* SqlClient.SqlClient;
-  const resolve = yield* familyFor(ids, "id");
+  const { resolve } = yield* familyFor(ids, "id");
   return Effect.fnUntraced(function* (
     step: SaveStep,
     name: "owners" | "family_members",
