@@ -1,16 +1,6 @@
 import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { amount, inCents } from "./money.ts";
-import {
-  dataPatch,
-  definedColumns,
-  insertRow,
-  nameKey,
-  nameText,
-  refuseGivenAndCleared,
-  updateRow,
-  valueOrCleared,
-} from "./save.ts";
+import { columnsToSet, dataPatch, insertRow, nameKey, nameText, updateRow } from "./save.ts";
 import { noRecord, optional, ToolError } from "./tool.ts";
 import { Ids } from "./write.ts";
 
@@ -18,9 +8,8 @@ export const dishFields = Schema.Struct({
   id: optional(Schema.String.annotate({ description: "The id of an existing Dish." })),
   name: optional(nameText("The name on the menu. With an id, the corrected name.")),
   description: optional(Schema.String.annotate({ description: "The menu description, verbatim." })),
-  price: optional(amount("The menu price. Omit if unknown.")),
   data: optional(dataPatch("Details of this Dish, such as course.")),
-  clear: optional(Schema.Array(Schema.Literals(["description", "price"]))),
+  clear: optional(Schema.Array(Schema.Literal("description"))),
 });
 
 interface Dish {
@@ -28,7 +17,6 @@ interface Dish {
   readonly restaurant_id: string;
   readonly name: string;
   readonly description: string | null;
-  readonly price_cents: number | null;
 }
 
 // Read all the Dishes a call names at once, including ids from other branches so the
@@ -43,7 +31,7 @@ export const dishesFor = Effect.fnUntraced(function* (
     ids.length + names.length === 0
       ? []
       : yield* sql<Dish>`
-    SELECT id, restaurant_id, name, description, price_cents FROM dishes
+    SELECT id, restaurant_id, name, description FROM dishes
      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
         OR (restaurant_id = coalesce(${restaurant ?? null}, (SELECT restaurant_id FROM dishes WHERE id = ${ids[0] ?? null}))
             AND name IN (SELECT value FROM json_each(${JSON.stringify(names)})))`;
@@ -76,8 +64,8 @@ export const planDish = Effect.fnUntraced(function* (
   given: typeof dishFields.Type,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const { id, name, price, description, data, clear = [] } = given;
-  yield* refuseGivenAndCleared(given, clear);
+  const { id, name, data, clear, ...details } = given;
+  const columns = yield* columnsToSet(details, clear);
   const byId = id === undefined ? undefined : yield* menu.withId(id);
   const { branch } = menu;
   const menuName = name ?? byId?.name;
@@ -98,14 +86,8 @@ export const planDish = Effect.fnUntraced(function* (
     id: existing ?? (yield* (yield* Ids).next),
     name: id === undefined && byName ? byName.name : menuName,
   } as const;
-  const wanted = valueOrCleared(clear);
-  const columns = definedColumns({
-    description: wanted("description", description),
-    price_cents: wanted("price", price === undefined ? undefined : inCents(price)),
-  });
   if (existing === undefined) {
     return insertRow(sql, dish, { restaurant_id: branch, name: dish.name, ...columns }, data);
   }
-  if (byId && name !== undefined && name !== byId.name) columns.name = name;
-  return updateRow(sql, dish, columns, data);
+  return updateRow(sql, dish, byId && name !== undefined ? { ...columns, name } : columns, data);
 });

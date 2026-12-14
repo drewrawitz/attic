@@ -80,6 +80,9 @@ export const ATTACHABLE = ATTACHED.of;
 
 export type AttachableType = (typeof ATTACHABLE)[number];
 
+export const isDiningTarget = (type: string) =>
+  type === "dish" || type === "order" || type === "visit";
+
 /** A record a Document is attached to, by its type and its id. */
 export interface AttachedTo {
   readonly type: AttachableType;

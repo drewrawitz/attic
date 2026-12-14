@@ -3,7 +3,6 @@ import { SqlClient } from "effect/sql";
 import { partialDate, today } from "../dates.ts";
 import { dishesFor, dishFields, planDish } from "../dish.ts";
 import { familyFor, familyMemberIds } from "../family-member.ts";
-import { amount, inCents } from "../money.ts";
 import { branchAt } from "../restaurant.ts";
 import { reviews, reviewsFor } from "../review.ts";
 import {
@@ -33,7 +32,7 @@ Give one Order per serving. For one shared plate put everyone who shared it in o
 
 Put each person's reviews on the Order they tried, including a taste. Use top-level reviews only for explicit opinions of the whole Visit. Record any of rating, observations and repeat independently. Never average scores, infer a score or repeat intent, or turn a Review into a stated taste. The same Family member on the same Order or Visit updates just their Review. Omitted Reviews stay.
 
-Don't ask for prices or a Receipt. From a menu screenshot, use menu.description and, if clear, menu.price to update this branch's Dish. Use the Order's own description, modifications and price for the wording at the meal, customizations and amount paid including add-ons. Give a detail in both places to save it on both records. With only a Receipt, send menu: {} to keep those details off a new Dish.
+Keep the meal's wording in description and customizations in modifications. To update the branch's Dish too, copy the menu wording into menu.description. Use menu: {} for wording specific to a serving. Don't collect prices or ask for a Receipt.
 
 Save the recap first. For photos, menu pages or a Receipt the User wants to keep, pass the returned ids to request_upload_link in one files list. Each upload is a separate Change.
 
@@ -54,13 +53,7 @@ const Order = Schema.Struct({
     ),
   ),
   description: optional(Schema.String.annotate({ description: "Verbatim wording at this meal." })),
-  price: optional(amount("Price for this serving, including add-ons.")),
-  menu: optional(
-    Schema.Struct({
-      description: dishFields.fields.description,
-      price: dishFields.fields.price,
-    }),
-  ),
+  menu: optional(Schema.Struct({ description: dishFields.fields.description })),
   modifications: optional(
     Schema.String.annotate({
       description: "Changes requested for this serving, such as sauce on the side.",
@@ -69,7 +62,7 @@ const Order = Schema.Struct({
   ordered_by: familyMemberIds("ordered or shared this serving"),
   tasted_by: familyMemberIds("only tasted this serving"),
   reviews,
-  clear: optional(Schema.Array(Schema.Literals(["name", "description", "price", "modifications"]))),
+  clear: optional(Schema.Array(Schema.Literals(["name", "description", "modifications"]))),
 });
 type Order = typeof Order.Type;
 
@@ -159,28 +152,29 @@ const planOrders = Effect.fnUntraced(function* (
       }
       const servings = byDish.get(dishKey(entry))!;
       const explicit = servings.flatMap((order) => order.menu ?? []);
-      // With an explicit menu, no serving can fill in a missing base price or description.
+      // Only a new Dish from today's meal can take its wording from a serving.
       const sources = !found && isToday && explicit.length === 0 ? servings : explicit;
-      const prices = new Set(sources.flatMap(({ price }) => price ?? []));
       const descriptions = new Set(sources.flatMap(({ description }) => description ?? []));
-      if (explicit.length > 0 && (prices.size > 1 || descriptions.size > 1)) {
+      if (explicit.length > 0 && descriptions.size > 1) {
         return yield* new ToolError({
-          message: `The menu details for "${name}" disagree. Omit uncertain fields and put differences between servings on the Orders.`,
+          message: `The menu descriptions for "${name}" disagree. Put differences between servings on the Orders.`,
         });
       }
-      const [price] = prices;
       const [description] = descriptions;
-      if (found && price === undefined && description === undefined) {
+      if (found && description === undefined) {
         return { type: "dish" as const, id: found.id, name, steps: [] };
       }
-      const step = yield* planDish(menu, { name, price, description });
+      const step = yield* planDish(
+        menu,
+        description === undefined ? { name } : { name, description },
+      );
       return { ...step, steps: [step] };
     }),
     dishKey,
   );
   return yield* planEvery(entries, (entry) =>
     Effect.gen(function* () {
-      const { id, name, price, description, modifications, clear = [] } = entry;
+      const { id, name, description, modifications, clear = [] } = entry;
       const was = id === undefined ? undefined : existing.get(id);
       if (id !== undefined && !was) return yield* noRecord("order", id);
       if (was && was.visit_id !== visit) {
@@ -196,7 +190,6 @@ const planOrders = Effect.fnUntraced(function* (
         dish_id: dish.id,
         name: wanted("name", name ?? current?.name),
         description: wanted("description", description ?? current?.description),
-        price_cents: wanted("price", price === undefined ? current?.price_cents : inCents(price)),
         modifications: wanted("modifications", modifications),
       });
       const record = {

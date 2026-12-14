@@ -288,12 +288,13 @@ it.effect(
           receipt,
           { ...plate, vendor: restaurant.name },
           { ...plate, label: "Room", property: MAPLE.id },
+          { ...plate, label: "Total", kind: "receipt", attach_to: [visit], total: 0 },
           { ...plate, label: "Bill", kind: "receipt" },
           { ...plate, label: "Other", attach_to: [{ type: "visit", id: order.id }] },
         ],
       });
       expect(invalid.refused).toMatch(
-        /files\.1, files\.2: .*property and vendor.*\nfiles\.3: .*Visit.*\nfiles\.4: .*no Visit/,
+        /files\.1, files\.2, files\.3: .*property, vendor and total.*\nfiles\.4: .*Visit.*\nfiles\.5: .*no Visit/,
       );
       expect(yield* counting).toEqual(before);
       const asked = yield* requesting({ files: [plate, receipt, mixed] });
@@ -311,13 +312,15 @@ it.effect(
       expect(yield* getting("document", both.document_id)).toMatchObject({
         property: MAPLE.name,
         vendor: RECEIPT.vendor,
+        total: RECEIPT.total,
         attached_to: [FRIDGE, visit],
       });
-      for (const target of [visit, FRIDGE]) {
-        expect((yield* getting(target.type, target.id)).documents).toContainEqual(
-          expect.objectContaining({ id: both.document_id }),
-        );
-      }
+      expect((yield* getting(FRIDGE.type, FRIDGE.id)).documents).toContainEqual(
+        expect.objectContaining({ id: both.document_id, total: RECEIPT.total }),
+      );
+      const onVisit = (yield* getting(visit.type, visit.id)).documents;
+      expect(onVisit).toMatchObject([{ id: both.document_id }]);
+      expect(onVisit).not.toHaveProperty("0.total");
       const { arrival } = yield* arriving(asked.link as string, { ...PNG, entry: "0" });
       if (!arrival.ok) return expect.unreachable();
       expect(yield* getting("document", arrival.document_id)).toMatchObject({

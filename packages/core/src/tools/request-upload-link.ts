@@ -5,6 +5,7 @@ import {
   attachmentsFor,
   documentFrom,
   ENTRY_HEADER,
+  isDiningTarget,
   keepUploadRequest,
   KINDS,
   MOST_FILE_MEGABYTES,
@@ -34,7 +35,7 @@ A shell client with the originals can POST one file at a time to the link: the b
 
 The link works for ${SIGNED_FOR_MINUTES} minutes. Nothing is saved until a file arrives: the Document is made then, as one Change, and a Vendor that is not there yet is made with it. The same file sent twice is stored once, and its Document is attached to the records of both. What the second call says that the Document does not say yet, such as its \`text\`, is filled in, and nothing it says already is changed.
 
-\`attach_to\` names each existing record by type and id. After log_visit, attach a plate photo to its Order and a menu page to every Order it shows, so it stays with that meal's wording and price. Use a Dish for a menu entry without an Order. Attach general photos and the optional Receipt to the Visit. Give the Receipt total if known. No tax or tip breakdown is needed. For dining alone, omit \`property\` and \`vendor\`: a Restaurant is not a Vendor.
+\`attach_to\` names each existing record by type and id. After log_visit, attach a plate photo to its Order and a menu page to every Order it shows. Use a Dish for a menu entry without an Order. Attach general photos and any Receipt to the Visit. For dining alone, omit \`property\`, \`vendor\` and \`total\`.
 
 A household Document is at the Property given, or at the one Current property. When there is not exactly one Current property, a Document attached to a record is at no Property, and one attached to nothing has to say which.
 
@@ -141,12 +142,14 @@ export const requestUploadLink = defineTool({
           }
 
           const diningOnly =
-            attached.length > 0 &&
-            attached.every(({ type }) => type === "dish" || type === "order" || type === "visit");
-          if (diningOnly && (given !== undefined || file.vendor !== undefined)) {
+            attached.length > 0 && attached.every(({ type }) => isDiningTarget(type));
+          if (
+            diningOnly &&
+            (given !== undefined || file.vendor !== undefined || total !== undefined)
+          ) {
             return yield* new ToolError({
               message:
-                "Leave out property and vendor for dining. The Visit identifies the Restaurant.",
+                "Leave out property, vendor and total for dining. The Visit identifies the Restaurant.",
             });
           }
           if (

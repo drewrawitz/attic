@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { attachmentName } from "../document.ts";
+import { attachmentName, isDiningTarget } from "../document.ts";
 import { notGone } from "../item.ts";
 import { formatRow, isObject, storedObject, type JsonObject } from "../output.ts";
 import { propertyNamed } from "../property.ts";
@@ -172,7 +172,9 @@ const quotes = (where: string, names: "vendor" | "project") =>
 const documents = (type: Type, id = "record.id") =>
   list(
     "documents",
-    ["id", "kind", "title", "doc_date", "total_cents", "vendor"],
+    isDiningTarget(type)
+      ? ["id", "kind", "title", "doc_date", "vendor"]
+      : ["id", "kind", "title", "doc_date", "total_cents", "vendor"],
     `SELECT document.id, document.kind, document.title, document.doc_date, document.total_cents,
             vendor.name AS vendor
        FROM document_links AS link
@@ -421,8 +423,8 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
     SELECT record.id, record.name, record.address, record.data,
            ${list(
              "dishes",
-             ["id", "name", "description", "price_cents", "data"],
-             `SELECT id, name, description, price_cents, data FROM dishes
+             ["id", "name", "description", "data"],
+             `SELECT id, name, description, data FROM dishes
                WHERE restaurant_id = record.id ORDER BY name, id`,
            )},
            ${list(
@@ -441,7 +443,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
      WHERE record.id = ?1`,
 
   dish: (type) => `
-    SELECT record.id, record.name, record.description, record.price_cents, record.data,
+    SELECT record.id, record.name, record.description, record.data,
            record.restaurant_id, branch.name AS restaurant, branch.address,
            ${documents(type)},
            ${changes(type)}, record.created_at, record.updated_at
@@ -463,7 +465,6 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
                "dish",
                "name",
                "description",
-               "price_cents",
                "modifications",
                "data",
                "ordered_by",
@@ -574,7 +575,7 @@ Every record comes back with its own fields, with \`data\` as an object and mone
 - A Schedule has the Work logged against it.
 - A Document has its text and what it is attached to. Its file is opened with get_document_link, which gives the User a link to it. A Note has what it is attached to.
 - A Visit lists meal photos and Receipts in documents. Each Order lists its own plate and menu photos, including inside a Visit. A Dish can have menu photos before anyone orders it.
-- A Restaurant has this branch's address, Dishes and recorded Visits. A Visit has plain text notes, attendees and Orders. On each Order, dish is the current Dish name. The name, description and price are from the meal. ordered_by includes those who shared it. tasted_by includes only those who tried a bite.
+- A Restaurant has this branch's address, Dishes and recorded Visits. A Visit has its meal date, notes, attendees and Orders. On each Order, dish is the current Dish name. The name, description and modifications are from the meal. ordered_by includes those who shared it. tasted_by includes only those who tried a bite.
 - Each Order and Visit lists its own Reviews with the Family member's name and id. A Visit rating is an explicit overall opinion. Read a Review by id for its Changes.
 - A Family member has aliases and may have stated tastes in \`data.dining\`. Only the Family member who represents the User has \`is_user\` set to 1. For others it is null. Pass their id as \`family_member\` to search for Items they own and Spaces they use. A Space lists them under \`family_members\` independently of Item ownership.
 

@@ -91,7 +91,7 @@ One establishment at a particular location. Two branches with the same name are 
 _Avoid_: Property, Vendor
 
 **Dish**:
-Something a Restaurant serves, including a drink or special. Its name, description and menu price belong to that branch.
+Something a Restaurant serves, including a drink or special. Its name and menu description belong to that branch.
 _Avoid_: Item, Order
 
 **Visit**:
@@ -99,7 +99,7 @@ One recorded meal from a Restaurant, including takeout. A plan to eat there does
 _Avoid_: Reservation, session
 
 **Order**:
-One Dish ordered on one Visit, as the menu described and priced it then. A shared plate is one Order. Tasting someone else's food does not make it your Order.
+One Dish ordered on one Visit, with the menu wording and any changes requested for that serving. A shared plate is one Order. Tasting someone else's food does not make it your Order.
 _Avoid_: Dish, entire meal
 
 **Review**:

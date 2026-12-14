@@ -26,42 +26,40 @@ const menu = { restaurant: "west", name: "Ravioli" };
 it.effect("the same menu name at another branch is a different Dish, even after a correction", () =>
   Effect.gen(function* () {
     yield* branches;
-    const sql = yield* SqlClient.SqlClient;
     const deleted = yield* deleting("restaurant", "west");
     const putBack = yield* undoing(deleted.change_id);
     const description = "  Pumpkin & sage,\n  brown butter.  ";
     const data = { course: "specials" };
-    const saved = yield* saving({ ...menu, description, data, price: 12.3 });
+    const saved = yield* saving({ ...menu, description, data });
     const dish = { type: "dish", id: "id-0003", name: menu.name };
     expect(saved).toMatchObject({
       created: [dish],
-      record: { ...dish, description, data, price: 12.3 },
+      record: { ...dish, description, data },
     });
-    expect(yield* sql`SELECT price_cents FROM dishes`).toEqual([{ price_cents: 1230 }]);
+    expect(saved.record).not.toHaveProperty("price");
     expect((yield* undoing(putBack.change_id)).refused).toContain("Ravioli");
     const other = yield* saving({ ...menu, restaurant: "east" });
-    expect(other.record).toMatchObject({ id: "id-0005", price: null, description: null });
-    const free = yield* saving({
+    expect(other.record).toMatchObject({ id: "id-0005", description: null });
+    const same = yield* saving({
       restaurant: "west",
       name: " RAVIOLI ",
       description: null,
-      price: 0,
     });
-    expect(free).toMatchObject({
+    expect(same).toMatchObject({
       created: [],
       updated: [dish],
-      record: { ...dish, description, price: 0, data },
+      record: { ...dish, description, data },
     });
+    const cleared = yield* saving({ id: dish.id, clear: ["description"] });
+    expect(cleared.record).toMatchObject({ ...dish, description: null, data });
     const edit = yield* saving({
       id: dish.id,
       name: "Zucca Ravioli",
       description: "Squash",
-      clear: ["price"],
     });
     expect(edit.record).toMatchObject({
       id: dish.id,
       name: "Zucca Ravioli",
-      price: null,
       description: "Squash",
       data,
     });
@@ -86,7 +84,7 @@ it.effect("the same menu name at another branch is a different Dish, even after 
 it.effect("a Dish keeps its Restaurant in use until deleted, and undo restores the menu", () =>
   Effect.gen(function* () {
     yield* branches;
-    const saved = yield* saving({ ...menu, description: "Handmade", price: 12.3 });
+    const saved = yield* saving({ ...menu, description: "Handmade" });
     expect((yield* deleting("restaurant", "west")).refused).toContain("Ravioli");
     const removed = yield* deleting("dish", "id-0001");
     expect(removed.removed).toEqual(saved.created);
@@ -96,7 +94,7 @@ it.effect("a Dish keeps its Restaurant in use until deleted, and undo restores t
     yield* undoing(branch.change_id);
     expect((yield* undoing(removed.change_id)).put_back).toEqual(saved.created);
     expect(yield* getting("restaurant", "west")).toMatchObject({
-      dishes: [{ id: "id-0001", name: menu.name, description: "Handmade", price: 12.3 }],
+      dishes: [{ id: "id-0001", name: menu.name, description: "Handmade" }],
     });
   }).pipe(Effect.provide(TestDatabase)),
 );
@@ -108,9 +106,11 @@ it.effect("bad menu details create no Dish, Restaurant or Change", () =>
     expect((yield* saving({ name: "Tea" })).refused).toContain("Restaurant");
     expect((yield* saving({ ...menu, restaurant: "absent" })).refused).toContain("no Restaurant");
     expect((yield* saving({ ...menu, id: "absent" })).refused).toContain("no Dish");
-    expect((yield* saving({ ...menu, price: 12.301 })).refused).toContain("two decimal places");
-    expect((yield* saving({ ...menu, price: -1 })).refused).toContain("below zero");
-    expect((yield* saving({ ...menu, price: 0, clear: ["price"] })).refused).toContain("both");
+    expect((yield* saving({ ...menu, price: 12.3 })).refused).toContain("price");
+    expect((yield* saving({ ...menu, clear: ["price"] })).refused).toContain("clear");
+    expect(
+      (yield* saving({ ...menu, description: "Squash", clear: ["description"] })).refused,
+    ).toContain("both");
     expect(yield* sql`SELECT id FROM changes`).toEqual([]);
     expect(yield* sql`SELECT id FROM dishes`).toEqual([]);
     expect(yield* sql`SELECT id FROM restaurants`).toHaveLength(2);
