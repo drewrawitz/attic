@@ -10,6 +10,8 @@ Attic grows [one domain at a time](docs/adr/0017-one-domain-at-a-time.md). Each 
 
 [Dining](https://github.com/drewrawitz/attic/issues/80) lets you look up a Restaurant branch without saving it. Your first recap adds the branch with the meal. Each person can rate a dish or the whole meal from 1 to 5, including decimals like 3.4, or just say what they thought. Afterward, open one link to file menu pages, plate photos and an optional Receipt. Pick the originals in any order, match them to labels and confirm. The recap stays saved even if you skip the files.
 
+Before you go back, ask “When did we last eat here? What did I order, and what did we want to try next?” `get_dining_history` checks the branch's last recorded meal separately from your last Order. It shows who shared a plate, who only tasted it, each person's Review and the original notes. If dates overlap, it shows which meals could have been last.
+
 Attic has no app. Your own AI clients connect to a remote MCP server on Cloudflare (Workers, D1, R2, KV). One deployment serves one User.
 
 ## Layout
