@@ -279,7 +279,11 @@ test(
     }
     expect(result.tools.find(({ name }) => name === "get_vehicle")).toMatchObject({
       annotations: { readOnlyHint: true },
-      inputSchema: { required: ["vehicle"], additionalProperties: false },
+      inputSchema: {
+        required: ["vehicle"],
+        additionalProperties: false,
+        properties: { service: expect.any(Object), offset: expect.any(Object) },
+      },
     });
     expect(result.tools.find(({ name }) => name === "log_vehicle_service")).toMatchObject({
       annotations: { readOnlyHint: false, destructiveHint: false },
@@ -287,9 +291,33 @@ test(
         required: ["vehicle"],
         additionalProperties: false,
         properties: {
+          registration_expires: expect.any(Object),
+          resolve_current: {
+            anyOf: [
+              {
+                maxItems: 50,
+                items: { required: ["fact", "use_new"], additionalProperties: false },
+              },
+              { type: "null" },
+            ],
+          },
           services: {
             anyOf: [
-              { maxItems: 50, items: { required: ["slug"], additionalProperties: false } },
+              {
+                maxItems: 50,
+                items: {
+                  required: ["slug"],
+                  additionalProperties: false,
+                  properties: {
+                    installed_part: {
+                      anyOf: [
+                        { required: ["slug", "name"], additionalProperties: false },
+                        { type: "null" },
+                      ],
+                    },
+                  },
+                },
+              },
               { type: "null" },
             ],
           },

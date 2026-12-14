@@ -8,7 +8,7 @@ const FORMS = "2023, 2023-06, or 2023-06-12";
 // Whether a text is a year, a year and a month, or a full date, and names a period that is on
 // the calendar. A date that is not on it, such as 2023-02-30, does not come back out of `Date`
 // the way it went in.
-const onTheCalendar = (text: string) => {
+export const onTheCalendar = (text: string) => {
   const parts = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(text);
   if (parts === null) return false;
   const [, year, month = "01", day = "01"] = parts;
