@@ -58,7 +58,14 @@ export const DATA_KEYS = {
     model: "The exact model, as the maker writes it.",
     serial: "The serial number.",
     warranty_until: "When the warranty runs out. May be a Partial date.",
-    parts: "The Item's Parts, as an object keyed by slug. Each Part has `name` and `part_number`.",
+    parts:
+      "The Item's current Parts, keyed by slug. Keep `name`, `size` and the manufacturer's `part_number` distinct. A tire size alone is not a part number.",
+    year: "The vehicle's model year, when known.",
+    trim: "The vehicle's trim or configuration.",
+    vehicle_specs:
+      'Specifications by slug, e.g. {"driver-wiper":{"value":"24 in","source":"Owner manual, p. 95","applies_to":"2024 LX","checked_on":"2026-06-12"}}. Cite the source as text, not a record id. Keep reported facts distinct from manual specifications and installed Parts. Research only on request and use save_item only with approval. Surface conflicting evidence before changing a fact.',
+    registration_expires:
+      "When registration expires. Keep a Partial date such as 2027-06 as given.",
     quantity: "How many pieces a matching set has. The set is one Item, priced as a whole.",
     condition: "The state it is in, such as good.",
     listing: "Where it is for sale, as an object with `where`, `asking_cents`, and `url`.",
@@ -86,6 +93,10 @@ export const DATA_KEYS = {
     permit: "The permit number.",
     payments: "The payments made for the Work.",
     replaced: "What was replaced.",
+    odometer_miles:
+      "Optional nonnegative mileage observed on dated Work. Never assume a legacy odometer is in miles.",
+    vehicle_service:
+      "Reserved for log_vehicle_service. One off-site visit has a purpose (service or paperwork) independent of Work kind, and an ordered services list. Each entry has a unique lowercase slug such as oil-change, tire-rotation or front-brake-inspection and an optional verbatim description. Reuse slugs across visits. Sending services replaces the list; [] empties it. Count Cost once per Work id.",
   },
   vendor: {
     phone: "A phone number to reach them on.",
@@ -243,6 +254,9 @@ export const getSchema = defineTool({
 
       return {
         conventions: CONVENTIONS,
+        vehicles:
+          "Use search with family_member for an owner's Belongings. Pass the Item id as vehicle to get_vehicle for specifications and current Parts, or use section documents for attachments to the Item and its Work. A link alone does not prove purchase. Use log_work for shared expenses. " +
+          "On an Item, get_record lists vehicle_fact_sources (id, fact, work_id). Each row links item_id to the Work that established part:<slug> or registration_expires. The matching snapshot is in work.data.vehicle_service.services[].installed_part (slug plus the Part fields) or work.data.vehicle_service.registration_expires. No row means the source is unverified. Never infer it from a matching purchase.",
         dining:
           "Only dining_visits record meals. Use dining_visits.date for when the meal happened, even if logged later. dining_visits.notes is plain text, including who wanted to try what next time and why. dining_visit_attendees records attendance only. Each dining_orders row is one serving at that Visit, with the name, description and modifications from that meal. Join dining_order_members for who ordered it (several for a shared plate), dining_order_tasters for who only tried it. Count shared Orders once by dining_orders.id. Only family_members.is_user = 1 means the User. " +
           "In dining_reviews, family_member_id identifies the reviewer. Join by order_id for a serving, including a taste, or by visit_id for an explicit overall opinion. Each Family member has at most one Review per Order or Visit. Read rating (1 through 5 with at most one decimal place), observations (their own words) and repeat (yes, no or maybe to ordering again or returning) independently. NULL means unstated. Keep stated tastes in family_members.data.dining separate from Reviews.",

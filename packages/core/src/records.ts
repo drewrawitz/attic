@@ -1,9 +1,9 @@
 import { jsonObject } from "./sql.ts";
 
 /**
- * The types of record a tool writes. Each is named the way get_record names its types, and a
- * Category and a Quote, which get_record does not take, the same way. A type comes after the
- * types it points at, so rows can go in in this order and come out in the other.
+ * The types of record a tool writes, named the same way as in get_record, even for types it
+ * does not take. A type comes after the types it points at, so rows can go in in this order
+ * and come out in the other.
  */
 export const RECORD_TYPES = [
   "property",
@@ -15,6 +15,7 @@ export const RECORD_TYPES = [
   "project",
   "quote",
   "work",
+  "vehicle_fact_source",
   "note",
   "restaurant",
   "dish",
@@ -132,7 +133,7 @@ export interface RecordShape {
    * Two Documents can have one title, so an error that says one would have the other's name
    * would be wrong.
    */
-  readonly uniqueHolds?: "file" | "name and address" | "reviewer and target";
+  readonly uniqueHolds?: "file" | "name and address" | "reviewer and target" | "item and fact";
   /** A separate UNIQUE column that only one row may set. Other rows leave it null. */
   readonly uniqueFlag?: string;
 }
@@ -310,6 +311,15 @@ export const SHAPES = {
     namedBy: "title",
     // Its Schedule is a type no tool writes yet.
     pointerColumns: { property_id: "property", project_id: "project", vendor_id: "vendor" },
+  },
+  vehicle_fact_source: {
+    table: "vehicle_fact_sources",
+    columns: ["id", "item_id", "work_id", "fact", "data", "created_at", "updated_at"],
+    links: [],
+    namedBy: "fact",
+    pointerColumns: { item_id: "item", work_id: "work" },
+    unique: [["item_id", "fact"]],
+    uniqueHolds: "item and fact",
   },
   note: {
     table: "notes",

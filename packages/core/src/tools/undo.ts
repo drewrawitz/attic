@@ -23,6 +23,7 @@ import {
 } from "../records.ts";
 import { compact, jsonRows, rowsIn } from "../sql.ts";
 import { defineTool, ToolError, type ToolAnnotations } from "../tool.ts";
+import { vehicleConflicts } from "../undo-vehicle.ts";
 import { stepsAbout, Write } from "../write.ts";
 
 const DESCRIPTION = `Undoes a Change, so that every record the Change touched is as it was before. A Change is one write made through a tool. Every tool that writes returns the id of its Change as \`change_id\`, and get_record lists a record's latest Changes, newest first, each with its id and the record as it was before and after. The rest are in the \`changes\` and \`change_records\` tables, which query reads.
@@ -38,6 +39,7 @@ An undo is refused, and nothing is written, when it would lose something, or lea
 - A record it would bring back had a name that another record has now, where no two can share one: a Property, a Vendor, a Family member, a Restaurant at its address, a Space at its Property, or a Quote, of which a Project has one from each Vendor. The error names both. Rename the other record first, or undo the Change that made it.
 - Two Family members would represent the User. Set \`is_user\` to false on the other Family member first.
 - A Family member already has a different Review of the same Order or Visit. Undo the newer Review first.
+- A vehicle's current Part or registration expiry would disagree with its source. The Item must stay a Belonging and the Work must name that Item alone. Check the later Changes to the source before undoing a replacement or correction.
 - A Category it would bring back would be under one that is under it, however far down, which is a loop: its parent was cleared, that parent was put under it, and the clearing is being undone. The error names every Category in the loop. Take one of the others out from under its parent first, with save_item_category, or undo the Change that put it there.
 - A record it would move back to another Property has had a Note added to it since. A save that moves a record moves its Notes, and an undo would leave this one where it is. The error names the Note and the Change that added it. Undo that Change first, and then this one.
 - A Note it would bring back is on a record that is elsewhere now, so the Note would come back at a Property its record is not at. The error names both, and the Change that moved the record, when one did. Undo that Change first, or move the record back.
@@ -735,6 +737,7 @@ const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: Readon
     flag = [],
     "name and address": branches = [],
     "reviewer and target": reviews = [],
+    "item and fact": sources = [],
     file = [],
     name: byName = [],
   } = conflicts;
@@ -757,6 +760,10 @@ const refuseNameHeld = Effect.fnUntraced(function* (toUndo: string, held: Readon
   yield* refuseFor(
     reviews.map((record) => `The ${named(record)} would duplicate the ${holder(record)}.`),
     "a Family member already has a Review of this Order or Visit. Undo the Change that made the newer Review first:",
+  );
+  yield* refuseFor(
+    sources.map((record) => `The ${named(record)} would duplicate the ${holder(record)}.`),
+    "this Item already has a source for that fact. Undo the Change that established the newer source first:",
   );
   // A Document's file is not its name, and nothing changes it. So the other Document was made
   // after this one was taken out, by a Change that can be undone first.
@@ -907,6 +914,18 @@ export const undo = defineTool({
       yield* refuseLoops(touched, blocks.looped);
       yield* refuseLeftBehind(toUndo, touched, blocks.leftBehind);
       yield* refuseStranded(blocks.stranded);
+      if (
+        touched.some(
+          ({ type, outcome }) =>
+            BROUGHT_BACK.includes(outcome) &&
+            (type === "vehicle_fact_source" || type === "item" || type === "work"),
+        )
+      ) {
+        yield* refuseFor(
+          yield* vehicleConflicts(toUndo),
+          "a vehicle fact would no longer agree with its source. Correct the source Work or undo the conflicting Change first:",
+        );
+      }
 
       // A statement is about several records, and is handed over with each of them. One that
       // is about none of this Change's records is left out.

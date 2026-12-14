@@ -248,6 +248,13 @@ test(
     expect(schema.conventions).toContain("Conventions inside `data`:");
     expect(schema.partial_dates).toContain("Partial dates");
     expect(schema.data_keys.item).toHaveProperty("parts");
+    expect(schema).toMatchObject({
+      vehicles: expect.stringContaining("vehicle_fact_sources"),
+      data_keys: {
+        item: { vehicle_specs: expect.stringContaining("driver-wiper") },
+        work: { vehicle_service: expect.stringContaining("log_vehicle_service") },
+      },
+    });
   }),
 );
 
@@ -270,6 +277,25 @@ test(
     for (const retired of ["log_visit", "save_project", "save_quote", "save_category"]) {
       expect(names).not.toContain(retired);
     }
+    expect(result.tools.find(({ name }) => name === "get_vehicle")).toMatchObject({
+      annotations: { readOnlyHint: true },
+      inputSchema: { required: ["vehicle"], additionalProperties: false },
+    });
+    expect(result.tools.find(({ name }) => name === "log_vehicle_service")).toMatchObject({
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      inputSchema: {
+        required: ["vehicle"],
+        additionalProperties: false,
+        properties: {
+          services: {
+            anyOf: [
+              { maxItems: 50, items: { required: ["slug"], additionalProperties: false } },
+              { type: "null" },
+            ],
+          },
+        },
+      },
+    });
     // An object that takes nothing, in the plainest words JSON Schema has. Some clients turn
     // a tool away if its schema leads with anything fancier, such as `not`.
     expect(result.tools).toContainEqual(

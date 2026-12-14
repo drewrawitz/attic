@@ -1,6 +1,6 @@
 # Attic
 
-Attic is a personal, self-hosted record of the things its User wants to remember about their life. The home and dining each have their own terms. Both use the same language for Documents, Notes, Changes, and dates.
+Attic is a personal, self-hosted record of the things its User wants to remember about their life. The home, vehicles and dining each have their own terms. All use the same language for Documents, Notes, Changes, and dates.
 
 ## Language
 
@@ -83,6 +83,17 @@ _Avoid_: Contractor, store, contact, supplier
 **Schedule**:
 A recurring maintenance task on a Property or an Item, due a fixed number of days after it was last done. A one-off reminder is not a Schedule.
 _Avoid_: Reminder, task, to-do, recurrence
+
+### Vehicles
+
+**Vehicle**:
+A Belonging identified by its Item id. A specification says what fits a particular configuration. A current Part says what is installed.
+
+**Vehicle service**:
+One thing done at a shop, such as a tire rotation. One piece of Work records the whole visit, with its services in order and one Cost.
+
+**Vehicle fact source**:
+The link from one current Part or registration expiration on the Item to the Work that established it. Two purchases of identical Parts can have different benefits.
 
 ### Dining
 

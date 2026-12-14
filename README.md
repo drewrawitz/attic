@@ -12,6 +12,10 @@ Attic grows [one domain at a time](docs/adr/0017-one-domain-at-a-time.md). Each 
 
 Before you go back, ask “When did we last eat here? What did I order, and what did we want to try next?” `get_dining_history` checks the branch's last recorded meal separately from your last Order. It shows who shared a plate, who only tasted it, each person's Review and the original notes. If dates overlap, it shows which meals could have been last.
 
+[Vehicles](https://github.com/drewrawitz/attic/issues/118) stay on the same Item as you move. Ask “Which wipers fit, and what did I buy?” Find the car with `search`, then give `get_vehicle` its Item id as `vehicle`. The reference separates specifications from installed Parts. Ask for `section: "documents"` to find each original once, even if you filed it on both the car and the Work.
+
+For one shop visit, give `log_vehicle_service` the same `vehicle`, a `kind` and a `title`. Record the Cost once, with optional mileage if you know the date. For example, `services: [{"slug":"oil-change"},{"slug":"tire-rotation"}]` records two services on one piece of Work. Correct that Work by id. This saves the visit without changing current Parts or registration. Use `log_work` for expenses shared across vehicles.
+
 Attic has no app. Your own AI clients connect to a remote MCP server on Cloudflare (Workers, D1, R2, KV). One deployment serves one User.
 
 ## Layout
@@ -32,7 +36,7 @@ Attic has no app. Your own AI clients connect to a remote MCP server on Cloudfla
 
 ## Retrying a save
 
-Every `save_*` tool, `add_note`, `log_work` and `log_dining_visit` takes an optional `idempotency_key`. Have the client generate a fresh key before the first attempt, for example with `crypto.randomUUID()`. Send one key for the whole call, even for a list. Use up to 128 characters and keep personal details out of it. Without a key, repeating the call can save twice.
+Every `save_*` tool, `add_note`, `log_work`, `log_vehicle_service` and `log_dining_visit` takes an optional `idempotency_key`. Have the client generate a fresh key before the first attempt, for example with `crypto.randomUUID()`. Send one key for the whole call, even for a list. Use up to 128 characters and keep personal details out of it. Without a key, repeating the call can save twice.
 
 If the reply gets lost, retry the same tool with the same key and input. A reply with `replayed: true` gives the original Change and record ids, even if someone has since edited or undone that Change. Use `get_record` for current details, the Project for a Quote, or `get_schema` for a Category. A different tool or input with a used key is refused. Give a second meal its own key even if the order was identical.
 

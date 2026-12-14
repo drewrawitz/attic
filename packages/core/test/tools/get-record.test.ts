@@ -35,6 +35,7 @@ it.effect("an Item comes back with its exact model, data as an object, and money
       category: "Appliances",
       extra_categories: [],
       owners: [],
+      vehicle_fact_sources: [],
       acquired_on: "2023-02-11",
       price: 179.99,
       vendor_id: null,

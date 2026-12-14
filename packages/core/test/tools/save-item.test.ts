@@ -64,6 +64,7 @@ it.effect("an Item saved with a Space and a Vendor that are new creates all thre
       space: "Basement",
       category: "Appliances",
       extra_categories: [],
+      vehicle_fact_sources: [],
       price: 649.99,
       bought_from: "Cold Front Appliances",
       proceeds: null,

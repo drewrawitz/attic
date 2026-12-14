@@ -337,6 +337,11 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
            record.acquired_on, record.price_cents,
            record.vendor_id, vendor.name AS bought_from,
            record.proceeds_cents, record.data,
+           ${list(
+             "vehicle_fact_sources",
+             ["id", "fact", "work_id"],
+             `SELECT id, fact, work_id FROM vehicle_fact_sources WHERE item_id = record.id ORDER BY fact`,
+           )},
            ${schedules("schedule.item_id = record.id")},
            ${work(`work.id IN (SELECT work_id FROM work_items WHERE item_id = record.id)
                    OR work.schedule_id IN (SELECT id FROM maintenance_schedules WHERE item_id = record.id)`)},
@@ -572,6 +577,7 @@ const DESCRIPTION = `Returns one record with what hangs off it. Give the record'
 
 Every record comes back with its own fields, with \`data\` as an object and money in dollars. Where it points at another record, that record's name or title is beside its id. It also has its ${RECENT_CHANGES} most recent Changes, each with the record as it was before and after. What else hangs off it depends on its type:
 - An Item has its recorded \`owners\`, its extra Categories, its Schedules, the Work done on it, its Documents, and its Notes. Its Parts are in \`data.parts\`, with their part numbers. Each Schedule has \`last_work\`, the newest Work logged against it, and the Vendor on that Work is where the Part was bought last.
+- For a vehicle, \`vehicle_fact_sources\` lists the source id, fact and work_id for current Parts or registration whose source is known. Use get_vehicle for a focused reference or for Documents on both the Item and its Work.
 - A Space has the Items in it now, the Work and the Projects that named it, its Documents, and its Notes. \`from_property\` holds the facts that are the same in every Space: what its Property's \`data\` has under ${FROM_PROPERTY_KEYS_AS_TEXT}, where the Space has no entry of its own. Paint goes by surface, so a Space with wall paint of its own still shows the Property's trim. No other key of the Property's \`data\` is in it. The Property's size and its lease, \`sqft\` and \`lease_until\`, are read from the Property.
 - A Project has its Spaces, its Quotes with their Vendors and amounts, its Work, its Documents, and its Notes. \`total_cost\` is the sum of the Costs of its Work, and null while none has a Cost. Its Changes are its own and those of its Quotes: a Change that touched a Quote has the Quote's id as \`quote_id\`, and the Quote before and after.
 - A Vendor has the Work it did, the Quotes it gave, the Items bought from it, its Documents, and its Notes.
