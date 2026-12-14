@@ -3,6 +3,7 @@ import { SqlClient } from "effect/sql";
 import { partialDate } from "../dates.ts";
 import { amount, inCents } from "../money.ts";
 import { noteOn, notesMovedTo } from "../note.ts";
+import { isObject, storedObject } from "../output.ts";
 import { projectAmong, projectsById, type Project } from "../project.ts";
 import { orAtNoProperty, propertyForOnce } from "../property.ts";
 import {
@@ -34,6 +35,8 @@ const NO_KIND_OR_TITLE = "Give a kind and a title to log Work, or the id of the 
 const DESCRIPTION = `Logs Work, or updates Work that is logged: something already done to a Property or to Items, such as a repair, maintenance, an improvement, or an inspection. Give one piece of Work's fields, or \`work\` for a list of up to ${MOST_IN_ONE_CALL}.
 
 Work is always finished. Anything that is planned, or still in progress, is not Work yet. It belongs to a Project, and is logged here once it is done.
+
+Use log_vehicle_service for a shop visit for one vehicle and for corrections to it. It reserves data.vehicle_service. Use log_work for shared expenses.
 
 With an id, the Work with that id is updated. Without one, new Work is logged, which needs a kind and a title. Two pieces of Work can have the same title, so a title never says which one a save is about: find the Work with search first, and update it by its id. A field that is left out, or sent as null, stays as it is. To empty a field, name it in \`clear\`.
 
@@ -67,9 +70,8 @@ const KINDS = ["repair", "maintenance", "improvement", "inspection", "other"] as
 // Items and its Spaces are sets, and a set is emptied with an empty list.
 const CLEARABLE = ["property", "project", "description", "date", "cost", "vendor"] as const;
 
-// The fields of one piece of Work. A call gives them for one piece of Work, or a list of
-// entries that each have them.
-const FIELDS = {
+// The fields shared with a vehicle service. Only log_work takes a choice of links or Property.
+export const WORK_FIELDS = {
   id: optional(
     Schema.String.annotate({
       description:
@@ -114,6 +116,12 @@ const FIELDS = {
       "The Vendor who did the Work, by name, such as Pipewise Plumbing. On DIY Work, the Vendor the materials came from. It is created if it is not there yet.",
     ),
   ),
+  note: optional(noteText("A Note to add to the Work. It is a new Note each time.")),
+};
+
+const { note: workNote, ...details } = WORK_FIELDS;
+const FIELDS = {
+  ...details,
   property: optional(
     nameText(
       "The Property the Work was done at, by its id or its name. Left out, new Work is at the one Current property, and Work that is logged already stays where it is.",
@@ -138,7 +146,7 @@ const FIELDS = {
     }),
   ),
   data: optional(dataPatch("Facts about the Work, such as permit, payments, and replaced.")),
-  note: optional(noteText("A Note to add to the Work. It is a new Note each time.")),
+  note: workNote,
   clear: optional(
     Schema.Array(Schema.Literals(CLEARABLE)).annotate({
       description:
@@ -154,9 +162,16 @@ type Entry = typeof Entry.Type;
 interface Existing {
   readonly id: string;
   readonly title: string;
+  readonly kind: (typeof KINDS)[number];
+  readonly date: string | null;
+  readonly data: string;
+  readonly source_fact: string | null;
+  readonly schedule_id: string | null;
+  readonly has_spaces: number;
   readonly property_id: string | null;
   /** How many Items it names. */
   readonly item_count: number;
+  readonly first_item: string | null;
   /** The Project it is in, if it is in one, and that Project's title. */
   readonly project_id: string | null;
   readonly project_title: string | null;
@@ -173,8 +188,11 @@ const workNow = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
   const sql = yield* SqlClient.SqlClient;
   // The Notes come back as the text of a JSON list.
   const rows = yield* sql<Omit<Existing, "notes"> & { readonly notes: string }>`
-    SELECT work.id, work.title, work.property_id,
+    SELECT work.id, work.title, work.kind, work.property_id, work.date, work.data, work.schedule_id,
+           (SELECT fact FROM vehicle_fact_sources WHERE work_id = work.id ORDER BY fact LIMIT 1) AS source_fact,
+           EXISTS (SELECT 1 FROM work_spaces WHERE work_id = work.id) AS has_spaces,
            (SELECT count(*) FROM work_items WHERE work_id = work.id) AS item_count,
+           (SELECT item_id FROM work_items WHERE work_id = work.id LIMIT 1) AS first_item,
            work.project_id,
            (SELECT title FROM property_projects WHERE id = work.project_id) AS project_title,
            (SELECT title FROM maintenance_schedules
@@ -339,6 +357,53 @@ const stepsFor = Effect.fnUntraced(function* (
   };
 });
 
+// Before this key was reserved it could hold unrelated data, including plain text.
+const isRecap = (value: unknown) => isObject(value) && Array.isArray(value.services);
+
+// log_vehicle_service can adopt an old shop visit, but cannot change what it belongs to.
+export const vehicleWork = Effect.fnUntraced(function* (vehicle: string, id: string | undefined) {
+  const was = id === undefined ? undefined : (yield* workNow([id])).get(id);
+  if (id !== undefined && !was) return yield* noRecord("work", id);
+  const data = was ? storedObject(was.data) : {};
+  if (was) {
+    if (was.source_fact !== null) {
+      return yield* new ToolError({
+        message: `Work ${id} establishes ${was.source_fact}. Undo the Change that set the current fact before replacing its source.`,
+      });
+    }
+    if (Object.hasOwn(data, "vehicle_service") && !isRecap(data.vehicle_service)) {
+      return yield* new ToolError({
+        message: `Work ${id} already uses data.vehicle_service for another value. Use log_work to correct the Work without replacing that value.`,
+      });
+    }
+    if (
+      was.item_count !== 1 ||
+      was.first_item !== vehicle ||
+      was.property_id !== null ||
+      was.project_id !== null ||
+      was.has_spaces ||
+      was.schedule_id !== null
+    ) {
+      return yield* new ToolError({
+        message: `Work ${id} must be off-site, linked to this vehicle alone, with no Property, Project, Space or Schedule. Check the Work id with get_record. Use log_work for general or shared Work.`,
+      });
+    }
+  }
+  const shared = yield* sharedByEntries;
+  return {
+    was: was && { date: was.date, kind: was.kind, data },
+    plan: (entry: Entry) =>
+      stepsFor(
+        was
+          ? entry
+          : { ...entry, item_ids: [vehicle], clear: [...(entry.clear ?? []), "property"] },
+        was,
+        { itemIds: new Set([vehicle]), projects: new Map() },
+        shared,
+      ),
+  };
+});
+
 export const logWork = defineSave({
   name: "log_work",
   description: DESCRIPTION,
@@ -358,9 +423,25 @@ export const logWork = defineSave({
       };
 
       // Every entry is checked before anything is written.
-      const saves = yield* planEvery(entries, (entry) =>
-        stepsFor(entry, entry.id === undefined ? undefined : existing.get(entry.id), known, shared),
-      );
+      const saves = yield* planEvery(entries, (entry) => {
+        const was = entry.id === undefined ? undefined : existing.get(entry.id);
+        if (
+          was?.source_fact ||
+          (was && isRecap(storedObject(was.data).vehicle_service)) ||
+          Object.hasOwn(entry.data ?? {}, "vehicle_service")
+        ) {
+          const which = entry.id === undefined ? "New Work" : `Work ${entry.id}`;
+          const why = was?.source_fact
+            ? `establishes ${was.source_fact}`
+            : "uses reserved data.vehicle_service";
+          return Effect.fail(
+            new ToolError({
+              message: `${which} ${why}. Use log_vehicle_service instead of log_work.`,
+            }),
+          );
+        }
+        return stepsFor(entry, was, known, shared);
+      });
       return {
         steps: saves.flatMap(({ steps }) => steps),
         show: saves.length === 1 ? { type: "work", id: saves[0]!.id } : undefined,

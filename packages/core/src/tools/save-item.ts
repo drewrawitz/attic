@@ -25,6 +25,7 @@ import {
 import { defineSave } from "../save-tool.ts";
 import { spaceOrNewOnce } from "../space.ts";
 import { noRecord, optional, ToolError } from "../tool.ts";
+import { sameJson } from "../vehicle.ts";
 import { vendorOrNewOnce } from "../vendor.ts";
 import { Ids } from "../write.ts";
 
@@ -60,6 +61,8 @@ With no \`property\`, a new Item is at the one Current property, and when there 
 \`status\` says whether the User still has the Item. sold, given, lost, stolen, and destroyed mean it is gone, and the Item is kept for its money trail: the sale, the donation, or the claim. Something that was returned or thrown away is deleted, not given a status. A lost Item that turns up goes back to active. A change of status writes a dated Note on the Item in the same Change, such as "Marked sold on 2026-09-20 for $450.00.", with the proceeds when the Item is gone and something came back for it. The date is \`status_on\`, which is today when it is left out. A new Item starts out active, so one that is saved with another status gets the Note too. Who bought it, or where it went, goes in \`data\` as sold_to or donated_to.
 
 \`data\` is a merge patch, so a save adds to what is there. Parts are kept by slug, so one is added without touching the others: \`{"parts": {"water-filter": {"name": "Water filter", "part_number": "DA97-17376B"}}}\`.
+
+When Work supplies a vehicle's current Part or registration expiry, correct that Work instead of changing the value here. The Item must stay a Belonging.
 
 A list is checked whole before anything is written. If any entry is refused, nothing is saved, and the error says which entries and why. The whole list is one Change. Moving day is a list update: give each Belonging's id with the new \`property\`, and each one moves there and loses its Space. Leave the Fixtures out of the list: they stay with the Property, and one of them in the list refuses the whole list.
 
@@ -179,15 +182,27 @@ interface Existing {
   readonly extra_categories: ReadonlyArray<string>;
   /** The Notes on it, oldest first. */
   readonly notes: ReadonlyArray<{ readonly id: string; readonly body: string }>;
+  readonly sources: ReadonlyArray<{
+    readonly fact: string;
+    readonly work_id: string;
+    readonly before: unknown;
+    readonly after: unknown;
+  }>;
 }
 
 // The columns of an Item that are read as the text of a JSON list.
-type Lists = "extra_categories" | "notes";
+type Lists = "extra_categories" | "notes" | "sources";
 
 // The Items with these ids as they are now, by id. An id that is not there is not among them.
-// A call that only creates gives no ids, and reads nothing.
-const itemsNow = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
-  if (ids.length === 0) return new Map<string, Existing>();
+// For facts supplied by Work, compare the result of the very same json_patch as updateRow.
+// This catches replacing all of parts, not just edits that name the Part.
+const itemsNow = Effect.fnUntraced(function* (entries: ReadonlyArray<Entry>) {
+  const patches = new Map<string, object>();
+  for (const { id, data } of entries) {
+    // planEvery refuses a second entry for the same Item.
+    if (id !== undefined && !patches.has(id)) patches.set(id, data ?? {});
+  }
+  if (patches.size === 0) return new Map<string, Existing>();
   const sql = yield* SqlClient.SqlClient;
   const items = yield* sql<Omit<Existing, Lists> & Readonly<Record<Lists, string>>>`
     SELECT item.id, item.name, item.scope, item.status, item.property_id, item.category_id,
@@ -196,9 +211,16 @@ const itemsNow = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
               FROM item_categories WHERE item_id = item.id) AS extra_categories,
            (SELECT json_group_array(json_object('id', id, 'body', body))
               FROM (SELECT id, body FROM notes
-                     WHERE entity_type = 'item' AND entity_id = item.id ORDER BY id)) AS notes
-      FROM items AS item
-     WHERE item.id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+                     WHERE entity_type = 'item' AND entity_id = item.id ORDER BY id)) AS notes,
+           (SELECT json_group_array(json_object(
+                     'fact', fact, 'work_id', work_id, 'before', item.data -> path,
+                     'after', json_patch(item.data, patch.value) -> path))
+              FROM (SELECT fact, work_id,
+                           CASE WHEN fact = 'registration_expires' THEN '$.registration_expires'
+                                ELSE '$.parts.' || substr(fact, 6) END AS path
+                      FROM vehicle_fact_sources WHERE item_id = item.id)) AS sources
+      FROM json_each(${JSON.stringify(Object.fromEntries(patches))}) AS patch
+      JOIN items AS item ON item.id = patch.key`;
   return new Map(
     items.map((item): [string, Existing] => [
       item.id,
@@ -206,6 +228,7 @@ const itemsNow = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
         ...item,
         extra_categories: JSON.parse(item.extra_categories),
         notes: JSON.parse(item.notes),
+        sources: JSON.parse(item.sources),
       },
     ]),
   );
@@ -243,6 +266,14 @@ const stepsFor = Effect.fnUntraced(function* (
 
   yield* refuseGivenAndCleared(entry, clear);
   const wanted = valueOrCleared(clear);
+
+  for (const { fact, work_id, before, after } of was?.sources ?? []) {
+    if ((scope ?? was?.scope) !== "belonging" || !sameJson(before, after)) {
+      return yield* new ToolError({
+        message: `Work "${work_id}" supplies ${fact} on "${called}". Keep the Item a Belonging and correct that Work or undo its Change instead.`,
+      });
+    }
+  }
 
   // Where the Item is after the save. A new Item is at the Current property unless the save
   // says where, and an Item that is there already stays where it is.
@@ -378,7 +409,7 @@ export const saveItem = defineSave({
     Effect.gen(function* () {
       const entries = yield* entriesOf(LIST_WORDS, one, items);
       const shared = yield* sharedByEntries(entries.all);
-      const existing = yield* itemsNow(entries.ids);
+      const existing = yield* itemsNow(entries.all);
 
       // Every entry is checked before anything is written.
       const saves = yield* planEvery(entries, (entry) =>

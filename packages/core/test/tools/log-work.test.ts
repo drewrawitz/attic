@@ -195,6 +195,39 @@ const counting = Effect.gen(function* () {
   return counts!;
 });
 
+it.effect("log_work refuses managed Work, source Work and the reserved key across a list", () =>
+  Effect.gen(function* () {
+    yield* loadHousehold;
+    yield* todayIs(TODAY);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO work (id, kind, title, data) VALUES
+      ('managed', 'maintenance', 'Rotation', '{"vehicle_service":{"purpose":"service","services":[]}}'),
+      ('source', 'other', 'Renewal', '{}')`;
+    yield* sql`INSERT INTO work_items (work_id, item_id) VALUES
+      ('managed', 'seed-item-treadmill'), ('source', 'seed-item-treadmill')`;
+    // Even a missing or damaged recap cannot make the source Work editable.
+    yield* sql`INSERT INTO vehicle_fact_sources (id, item_id, work_id, fact)
+      VALUES ('expires', 'seed-item-treadmill', 'source', 'registration_expires')`;
+    const before = yield* counting;
+    const repair = { kind: "repair", title: "Fixed wheel", vendor: "Roundabout" };
+    const { refused } = yield* logging({
+      work: [
+        repair,
+        { id: "managed", item_ids: [] },
+        { id: "source", date: "2025" },
+        { ...repair, data: { vehicle_service: null } },
+      ],
+    });
+    expect(refused).toMatch(/work\.1: .*managed.*log_vehicle_service/);
+    expect(refused).toMatch(/work\.2: .*source.*registration_expires.*log_vehicle_service/);
+    expect(refused).toMatch(/work\.3: .*vehicle_service/);
+    expect((yield* logging({ ...repair, data: { vehicle_service: {} } })).refused).toContain(
+      "log_vehicle_service",
+    );
+    expect(yield* counting).toEqual(before);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
 it.effect("a cost below zero, or a date that does not exist, is refused", () =>
   Effect.gen(function* () {
     yield* loadHousehold;

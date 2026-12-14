@@ -8,7 +8,7 @@ import {
   typesPointedAt,
   type RecordShape,
 } from "../src/records.ts";
-import { checkList, TestDatabase } from "./TestDatabase.ts";
+import { checkList, refusal, TestDatabase } from "./TestDatabase.ts";
 
 // A Change's snapshot is the whole record, and a record is put back from it. A column that a
 // later migration adds and nobody lists here would be missing from both, and this catches it.
@@ -149,6 +149,25 @@ it.effect("each type says which columns no two records can share, as its table h
         keys.map((columns) => JSON.stringify(columns)).sort(),
       );
     }
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("a vehicle fact has one source per Item and neither pointer cascades", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO items (id, name) VALUES ('car', 'Coupe')`;
+    yield* sql`INSERT INTO work (id, kind, title) VALUES
+      ('first', 'maintenance', 'Installed tires'), ('second', 'maintenance', 'Replaced tires')`;
+    const source = (id: string, work: string, fact: string) => sql`
+      INSERT INTO vehicle_fact_sources (id, item_id, work_id, fact)
+      VALUES (${id}, 'car', ${work}, ${fact})`;
+    yield* source("current", "first", "part:rear-tires");
+    expect(yield* refusal(source("other", "second", "part:rear-tires"))).toBe("UNIQUE");
+    for (const fact of ["tires", "part:", "part:Rear", "part:a.b", "part:a--b", "part:a-"]) {
+      expect(yield* refusal(source("bad", "second", fact)), fact).toBe("CHECK");
+    }
+    expect(yield* refusal(sql`DELETE FROM items WHERE id = 'car'`)).toBe("FOREIGN KEY");
+    expect(yield* refusal(sql`DELETE FROM work WHERE id = 'first'`)).toBe("FOREIGN KEY");
   }).pipe(Effect.provide(TestDatabase)),
 );
 

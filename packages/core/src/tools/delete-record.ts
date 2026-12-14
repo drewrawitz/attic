@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { categoryAmong, DEFAULT_CATEGORY, everyCategory, isUnder } from "../category.ts";
 import { ATTACHABLE, ATTACHED, DAYS_A_FILE_IS_KEPT } from "../document.ts";
@@ -36,6 +36,8 @@ Delete a record that should not be there: one made by mistake, a duplicate, or a
 
 A record's Notes go with it. A deleted Item comes off every piece of Work that named it, and that Work stays. Work needs a Property or at least one Item, so Work at no Property that named only that Item is deleted with it, and so are the Notes on that Work. A deleted Item or piece of Work comes off every Document on it. A Document that is then on nothing else goes with it, such as the Receipt of an Item that was thrown away. One that is on another record too stays there.
 
+Work that supplies a vehicle's current Part or registration expiry cannot be deleted separately. Correct that Work or undo its Change. Deleting the Item removes its links to the sources of those facts.
+
 A Document's file is kept for ${DAYS_A_FILE_IS_KEPT} days after the Document is deleted, and then removed for good. Undoing the delete inside those ${DAYS_A_FILE_IS_KEPT} days brings back the Document and its file. After them, the undo is refused.
 
 Remove a Family member from Items and Spaces before deleting them. Deleting an Item or Space leaves the Family members intact. A Space merge keeps only the Family members of the Space that stays.
@@ -50,10 +52,12 @@ What comes back is the id of the Change, what was \`removed\`, and what was \`up
 // undo, and a client is told all the same, so that it can ask first.
 const ANNOTATIONS: ToolAnnotations = { readOnlyHint: false, destructiveHint: true };
 
-// A Property is never deleted. Every other type this tool takes is one it deletes.
-type Deletable = Exclude<RecordType, "property">;
+// A source goes with its Item, never on its own. A Property is refused with advice instead.
+const DELETE_TYPES = RECORD_TYPES.filter((type) => type !== "vehicle_fact_source");
+type Deletable = Exclude<(typeof DELETE_TYPES)[number], "property">;
 
-const isDeletable = (type: RecordType): type is Deletable => type !== "property";
+const isDeletable = (type: RecordType): type is Deletable =>
+  type !== "property" && type !== "vehicle_fact_source";
 
 const NEVER_A_PROPERTY =
   "A Property is never deleted. One that is no longer the User's gets an end date instead: save it with save_property and give `end_on` the day it stopped being theirs. Its records stay as they are.";
@@ -300,6 +304,7 @@ const readOf = (
   },
 ): StatementText => {
   const columns = [
+    `(SELECT coalesce(max(rowid), 0) + 1 FROM changes) AS nextRow`,
     `${nameOfRow(shape, "record")} AS name`,
     `listed.going`,
     `${jsonRows(LISTED_FIELDS, NOTES_ON_GOING)} AS notes`,
@@ -350,6 +355,13 @@ const comingOffTexts = (way: WayOfUsing): ReadonlyArray<StatementText> => {
   if (way.by === "column") {
     // Reviews go with their target. The normal removal steps delete them first.
     if (way.type === "review" && (way.targetType === "order" || way.targetType === "visit")) {
+      return [];
+    }
+    // A source goes with its Item. Otherwise it prevents deleting the Work.
+    if (
+      way.type === "vehicle_fact_source" &&
+      (way.targetType === "item" || way.targetType === "work")
+    ) {
       return [];
     }
     throw new Error(
@@ -519,8 +531,19 @@ const MERGES = Object.fromEntries(
   REPLACEABLE.map((type) => [type, mergeOf(type, SHAPES[type])]),
 ) as Readonly<Record<Replaceable, Merge>>;
 
-// The row a delete's read finds: each column is text, or null.
-type Found = Readonly<Record<string, string | null>>;
+interface Found {
+  readonly nextRow: number;
+  readonly name: string;
+  readonly going: string;
+  readonly notes: string;
+  readonly schedules: string;
+  readonly replacement_name?: string | null;
+  readonly property_id?: string | null;
+  readonly property?: string | null;
+  readonly replacement_property_id?: string | null;
+  readonly replacement_property?: string | null;
+  readonly [column: `used_${number}` | `colliding_${number}`]: string;
+}
 
 // A list of records a read found, each named as a reply lists it.
 const listedIn = (list: string | null | undefined) => rowsIn<Listed>(list).map(asListed);
@@ -635,6 +658,7 @@ const refuseCollisions = (record: Listed, ways: ReadonlyArray<WayOfUsing>, found
 
 // What a delete is about to write, and what its reply says of it.
 interface Removal {
+  readonly nextRow: number;
   readonly steps: ReadonlyArray<Step>;
   readonly removed: ReadonlyArray<Listed>;
   readonly updated: ReadonlyArray<Listed>;
@@ -679,9 +703,23 @@ const deletingAlone = Effect.fnUntraced(function* (type: Deletable, id: string) 
   const idsGoing = (of: RecordType) =>
     JSON.stringify(going.filter((each) => each.type === of).map((each) => each.id));
   const reviews = usedBy.filter((each) => each.type === "review");
-  const removed = [...going, ...reviews, ...notes];
+  // Even if the Work also goes, take a source only through its Item.
+  const sources = ways.flatMap((way, at) =>
+    way.type === "vehicle_fact_source" && way.targetType === "item" ? (usedPerWay[at] ?? []) : [],
+  );
+  const removed = [...going, ...sources, ...reviews, ...notes];
   const removedKeys = new Set(removed.map(recordKey));
+  // Work that goes with its Item lost the Item first, and so did a Document that goes with
+  // it. Each is listed once, as removed.
+  const updated = usedBy.filter((each) => !removedKeys.has(recordKey(each)));
+  const kept = updated.filter((each) => each.type === "vehicle_fact_source");
+  if (kept.length > 0) {
+    return yield* notDeleted(
+      `deleting the ${named(record)} would remove Work behind ${someOf(kept)}. Correct the Work or undo its Change instead.`,
+    );
+  }
   return {
+    nextRow: found.nextRow,
     steps: [
       ...ways.flatMap((way, at) =>
         stepsAboutEach(sql, usedPerWay[at] ?? [], comingOff[at] ?? [], [idsGoing(way.targetType)]),
@@ -689,9 +727,7 @@ const deletingAlone = Effect.fnUntraced(function* (type: Deletable, id: string) 
       ...stepsRemoving(sql, removed),
     ],
     removed,
-    // Work that goes with its Item lost the Item first, and so did a Document that goes with
-    // it. Each is listed once, as removed.
-    updated: usedBy.filter((each) => !removedKeys.has(recordKey(each))),
+    updated,
   } satisfies Removal;
 });
 
@@ -717,6 +753,7 @@ const mergingInto = Effect.fnUntraced(function* (
   yield* refuseCollisions(record, ways, found);
 
   return {
+    nextRow: found.nextRow,
     steps: [
       ...repointing.flatMap((texts, at) => stepsAboutEach(sql, usedPerWay[at] ?? [], texts, both)),
       ...stepsAboutEach(sql, notes, [reattachingNotes], both),
@@ -731,7 +768,7 @@ export const deleteRecord = defineTool({
   name: "delete_record",
   description: DESCRIPTION,
   input: Schema.Struct({
-    type: Schema.Literals(RECORD_TYPES).annotate({
+    type: Schema.Literals(DELETE_TYPES).annotate({
       description: "What kind of record it is. A Property is never deleted.",
     }),
     id: Schema.String.annotate({
@@ -765,8 +802,17 @@ export const deleteRecord = defineTool({
         return yield* mergingInto(type, id, replacement);
       });
 
-      const { steps, removed, updated } = yield* removal;
-      const change = yield* (yield* Write).run(steps);
-      return { change_id: change, removed, updated };
+      const { steps, nextRow, removed, updated } = yield* removal;
+      // Another Change could have made this Work the source of a fact since the read.
+      const change = yield* Effect.result((yield* Write).run(steps, { nextRow }));
+      if (Result.isFailure(change)) {
+        const sql = yield* SqlClient.SqlClient;
+        const [other] = yield* sql<{ id: string }>`SELECT id FROM changes WHERE rowid = ${nextRow}`;
+        if (!other) return yield* Effect.fail(change.failure);
+        return yield* notDeleted(
+          `Change "${other.id}" was recorded during the checks. Check the latest records before trying again.`,
+        );
+      }
+      return { change_id: change.success, removed, updated };
     }),
 });

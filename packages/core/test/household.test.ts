@@ -43,6 +43,7 @@ it.effect("loading the made-up household and then removing it leaves every table
       "restaurants",
       "space_family_members",
       "upload_requests",
+      "vehicle_fact_sources",
     ]);
   }).pipe(Effect.provide(TestDatabase)),
 );

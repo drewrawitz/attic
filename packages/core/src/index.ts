@@ -7,7 +7,9 @@ import { getDiningHistory } from "./tools/get-dining-history.ts";
 import { getDocumentLink } from "./tools/get-document-link.ts";
 import { getRecord } from "./tools/get-record.ts";
 import { getSchema } from "./tools/get-schema.ts";
+import { getVehicle } from "./tools/get-vehicle.ts";
 import { logDiningVisit } from "./tools/log-dining-visit.ts";
+import { logVehicleService } from "./tools/log-vehicle-service.ts";
 import { logWork } from "./tools/log-work.ts";
 import { query } from "./tools/query.ts";
 import { requestUploadLink } from "./tools/request-upload-link.ts";
@@ -60,6 +62,7 @@ export const tools: ReadonlyArray<Tool> = [
   query,
   search,
   getRecord,
+  getVehicle,
   getDiningHistory,
   gaps,
   walkTheHouse,
@@ -69,6 +72,7 @@ export const tools: ReadonlyArray<Tool> = [
   saveItemCategory,
   saveItem,
   logWork,
+  logVehicleService,
   savePropertyProject,
   saveProjectQuote,
   saveRestaurant,

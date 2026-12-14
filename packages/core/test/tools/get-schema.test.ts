@@ -111,6 +111,10 @@ it.effect("get_schema publishes the well-known data keys for each kind of record
         "serial",
         "warranty_until",
         "parts",
+        "year",
+        "trim",
+        "vehicle_specs",
+        "registration_expires",
         "quantity",
         "condition",
         "listing",
@@ -120,7 +124,7 @@ it.effect("get_schema publishes the well-known data keys for each kind of record
       ],
       space: ["sqft", "paint", "flooring", "counters"],
       property: ["lease_until", "sqft", "paint", "flooring"],
-      work: ["permit", "payments", "replaced"],
+      work: ["permit", "payments", "replaced", "odometer_miles", "vehicle_service"],
       vendor: ["phone", "email", "url"],
       category: ["expects"],
       project: ["goal"],
@@ -137,6 +141,12 @@ it.effect("get_schema publishes the well-known data keys for each kind of record
       missingFrom(data_keys.family_member?.dining, ["likes", "dislikes", "preparation", "slug"]),
     ).toEqual([]);
     expect(missingFrom(data_keys.item?.parts, ["slug", "name", "part_number"])).toEqual([]);
+    expect(
+      missingFrom(data_keys.item?.vehicle_specs, ["value", "source", "applies_to", "checked_on"]),
+    ).toEqual([]);
+    expect(
+      missingFrom(data_keys.work?.vehicle_service, ["purpose", "services", "slug", "description"]),
+    ).toEqual([]);
     expect(missingFrom(data_keys.item?.listing, ["where", "asking_cents", "url"])).toEqual([]);
     expect(
       missingFrom(data_keys.space?.paint, [
