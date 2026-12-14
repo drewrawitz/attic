@@ -220,30 +220,26 @@ test(
         name: "Testplate Ravioli",
         description: "Ricotta,  sage\n& lemon",
       };
-      const saved = yield* call("save_dish", { ...menu, price: 12.3 });
+      const saved = yield* call("save_dish", menu);
       const dish = { type: "dish", id: made(saved) };
-      expect(saved.record).toMatchObject({
-        ...dish,
-        description: menu.description,
-        price: 12.3,
-      });
+      expect(saved.record).toMatchObject({ ...dish, description: menu.description });
+      expect(saved.record).not.toHaveProperty("price");
       const branch = { type: "restaurant", id: restaurant };
       expect(yield* call("get_record", branch)).toMatchObject({
-        dishes: [{ id: dish.id, price: 12.3, description: menu.description }],
+        dishes: [{ id: dish.id, description: menu.description }],
       });
       expect((yield* call("delete_record", branch)).refused).toContain(dish.id);
       const southDish = yield* call("save_dish", { restaurant: other, name: menu.name });
-      expect(southDish.record).toMatchObject({ price: null, description: null });
+      expect(southDish.record).toMatchObject({ description: null });
       expect((yield* call("save_dish", { id: dish.id, restaurant: other })).refused).toContain(
         "cannot move",
       );
       const edit = yield* call("save_dish", {
         restaurant,
         name: menu.name.toLowerCase(),
-        price: 0,
         description: "Fresh sage",
       });
-      expect(edit.record).toMatchObject({ ...dish, name: menu.name, price: 0 });
+      expect(edit.record).toMatchObject({ ...dish, name: menu.name, description: "Fresh sage" });
       expect(yield* call("get_record", { type: "dish", id: made(southDish) })).toEqual(
         southDish.record,
       );
@@ -258,7 +254,6 @@ test(
         ...dish,
         name: menu.name,
         description: menu.description,
-        price: 12.3,
         changes: [{ undoes: edit.change_id }, { id: edit.change_id }, { id: saved.change_id }],
       });
       expect(yield* call("search", { words: "ravioli", property: "Maple Street house" })).toEqual({
@@ -285,7 +280,6 @@ test(
       const orders = Array.from({ length: 50 }, (_, index) => ({
         name: `Testplate Dish ${index}`,
         description: `Course ${index}\n  with herbs`,
-        price: 12.3,
         ordered_by: [kit],
         tasted_by: ["I"],
       }));
@@ -295,7 +289,7 @@ test(
           ...recap,
           orders: [...orders.slice(0, -1), { ...orders[49], ...bad }],
         });
-      expect((yield* last({ price: 3.001 })).refused).toContain("orders.49.price");
+      expect((yield* last({ price: 3 })).refused).toContain("orders.49.price");
       expect((yield* last({ tasted_by: ["missing"] })).refused).toMatch(/orders\.49:.*missing/);
       expect(
         yield* call("search", {
@@ -344,7 +338,7 @@ test(
       });
       expect(later.record).toMatchObject({
         restaurant_id: branch.id,
-        orders: [{ dish_id, name: null, description: null, price: null }],
+        orders: [{ dish_id, name: null, description: null }],
       });
       const matches = yield* call("search", { words: orders[49].name, types: ["order"] });
       expect(matches.results).toMatchObject([
@@ -365,7 +359,7 @@ test(
       );
       expect(yield* call("get_record", visit)).toEqual(record);
 
-      const menu = { description: "Testplate house special", price: 11.95 };
+      const menu = { description: "Testplate house special" };
       const selected = { type: "dish", id: links[0].dish_id };
       const edit = yield* call("log_visit", {
         id: visit.id,
@@ -377,11 +371,10 @@ test(
         dish_id: links[0].dish_id,
         ordered_by: [{ id: kit }, { id: user }],
         tasted_by: [],
-        price: 12.3,
+        description: orders[49].description,
       });
       expect((yield* call("undo", { change_id: edit.change_id })).restored).toHaveLength(3);
       expect(yield* call("get_record", selected)).toMatchObject({
-        price: orders[0].price,
         description: orders[0].description,
       });
       const removed = yield* call("delete_record", visit);
@@ -470,7 +463,6 @@ test(
       const [salmon, ravioli, calamari] = saved.orders as { id: string; dish_id: string }[];
       expect(yield* call("get_record", { type: "dish", id: ravioli.dish_id })).toMatchObject({
         description: "Pumpkin ravioli with sage butter",
-        price: null,
       });
       const mine = { family_member_id: user, family_member: "Testplate Max" };
       expect(record.reviews).toMatchObject([{ ...mine, rating: 5, repeat: "no" }]);
@@ -489,7 +481,6 @@ test(
           }),
           expect.objectContaining({
             id: ravioli.id,
-            price: null,
             tasted_by: [{ id: user, name: mine.family_member }],
             reviews: [
               expect.objectContaining({

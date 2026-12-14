@@ -317,7 +317,7 @@ test(
       const restaurant = { name: "Upload test cafe", address: "Sample plaza" };
       const member = yield* call("save_family_member", { name: "Upload test diner" });
       const family_member = (member.record as Fields).id;
-      const salmon = { name: "Upload test salmon", description: "Cedar plank", price: 18.95 };
+      const salmon = { name: "Upload test salmon", description: "Cedar plank" };
       const recap = yield* call("log_visit", {
         restaurant,
         date: "2026-05-17",
@@ -343,7 +343,7 @@ test(
         photo("Menu special", second),
         photo("Plate of salmon", first),
         photo("Plate of ravioli", second),
-        { ...photo("Receipt", visit), kind: "receipt", total: 43.21 },
+        { ...photo("Receipt", visit), kind: "receipt" },
       ];
       const asked = yield* call("request_upload_link", { files });
       const link = asked.link as string;
@@ -374,7 +374,7 @@ test(
           property_id: null,
           vendor_id: null,
           attached_to: expected.attach_to,
-          total: entry === 4 ? 43.21 : null,
+          total: null,
           changes: [{ id: posted.body.change_id, tool: "request_upload_link" }],
         });
         expect((yield* opened(yield* opening(call, id))).body).toEqual(bytes[entry]);
@@ -391,7 +391,7 @@ test(
       expect(yield* call("search", { words: "fennel", property: "Maple Street house" })).toEqual({
         results: [],
       });
-      yield* call("save_dish", { id: fish.dish_id, name: "Upload test trout", price: 27 });
+      yield* call("save_dish", { id: fish.dish_id, name: "Upload test trout" });
       expect(yield* call("get_record", shared)).toMatchObject({
         attached_to: [{ ...first, name: salmon.name }, second],
       });
@@ -401,8 +401,9 @@ test(
         documents: [{ id: ids[0] }, { id: ids[2] }],
       });
       const meal = yield* call("get_record", visit);
+      expect(meal.documents).not.toHaveProperty("0.total");
       expect(meal).toMatchObject({
-        documents: [{ id: ids[4], total: 43.21 }],
+        documents: [{ id: ids[4], kind: "receipt" }],
         reviews: [{ family_member_id: family_member, repeat: "yes", rating: null }],
         orders: [
           {

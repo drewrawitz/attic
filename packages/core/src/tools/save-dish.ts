@@ -8,7 +8,7 @@ export const saveDish = defineSave({
   name: "save_dish",
   description: `Saves a menu entry, including a drink or special. Use search to find the existing Restaurant by name and street address. Give its id and the Dish name to create or update a Dish there, ignoring case. Give a Dish id to correct its name. A Dish cannot change branches.
 
-Copy only legible menu wording and known prices. Do not create a Dish just because someone wants to try it next time. Omit a field or send null to keep it. Name it in clear to empty it. Returns the Change id, records written and the Dish as get_record returns it.`,
+Copy only legible menu wording. Do not create a Dish just because someone wants to try it next time. Omit a field or send null to keep it. Name it in clear to empty it. Returns the Change id, records written and the Dish as get_record returns it.`,
   input: Schema.Struct({
     restaurant: optional(
       Schema.String.annotate({

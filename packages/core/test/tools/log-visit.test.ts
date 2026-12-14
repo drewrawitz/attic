@@ -57,7 +57,7 @@ const family = Effect.gen(function* () {
   yield* sql`INSERT INTO family_members (id, name, is_user) VALUES
     ('kit', 'Kit', NULL), ('user', 'Max', 1), ('guest', 'Sam', NULL)`;
 });
-const plate = { name: "Calamari", description: "  Crispy,\n  with lemon. ", price: 12.3 };
+const plate = { name: "Calamari", description: "  Crispy,\n  with lemon. " };
 const kit = { id: "kit", name: "Kit" };
 const user = { id: "user", name: "Max" };
 
@@ -303,7 +303,7 @@ it.effect("one recap keeps the shared plate, two servings, a taste and future id
           tasted_by: ["I"],
           modifications: "No salt",
         },
-        { name: " salmon ", price: 0, description: "Half portion" },
+        { name: " salmon ", description: "Half portion" },
       ],
     });
     expect(saved.created).toHaveLength(7);
@@ -315,8 +315,9 @@ it.effect("one recap keeps the shared plate, two servings, a taste and future id
     expect(yield* get("dish", one.dish_id)).toMatchObject({
       name: "Salmon",
       description: "Wild caught",
-      price: 0,
     });
+    expect(saved.record).not.toHaveProperty("orders.0.price");
+    expect(yield* get("order", shared.id)).not.toHaveProperty("price");
     expect(saved.record).toMatchObject({
       notes,
       data,
@@ -325,13 +326,12 @@ it.effect("one recap keeps the shared plate, two servings, a taste and future id
         { ...shared, ...plate, ordered_by: [kit, user], tasted_by: [] },
         {
           ...one,
-          price: null,
           description: "Wild caught",
           ordered_by: [kit],
           tasted_by: [user],
           modifications: "No salt",
         },
-        { ...two, price: 0, description: "Half portion", ordered_by: [], tasted_by: [] },
+        { ...two, description: "Half portion", ordered_by: [], tasted_by: [] },
       ],
     });
     const again = yield* log({
@@ -344,7 +344,6 @@ it.effect("one recap keeps the shared plate, two servings, a taste and future id
         id: shared.dish_id,
         name: "Squid",
         description: "Grilled",
-        price: 15,
       }),
     );
     expect(yield* get("visit", "id-0002")).toMatchObject({
@@ -354,13 +353,13 @@ it.effect("one recap keeps the shared plate, two servings, a taste and future id
     const older = yield* log({
       restaurant,
       date: "2021-02",
-      orders: [{ dish: shared.dish_id }, { name: "Squid", price: 3 }],
+      orders: [{ dish: shared.dish_id }, { name: "Squid" }],
     });
     expect(older.record).toMatchObject({
       date: "2021-02",
       orders: [
-        { name: null, description: null, price: null },
-        { name: "Squid", description: null, price: 3 },
+        { name: null, description: null },
+        { name: "Squid", description: null },
       ],
     });
     expect(yield* get("dish", shared.dish_id)).toEqual(edit.record);
@@ -373,8 +372,8 @@ it.effect("one recap keeps the shared plate, two servings, a taste and future id
 it.effect("a backdated recap saves the menu and the meal in one Change", () =>
   Effect.gen(function* () {
     yield* todayIs("2026-03-01");
-    const biscuits = { description: "Buttermilk biscuits with sausage gravy", price: 13.5 };
-    const pancakes = { description: "Cinnamon swirl,\n  cream cheese icing", price: 11.95 };
+    const biscuits = { description: "Buttermilk biscuits with sausage gravy" };
+    const pancakes = { description: "Cinnamon swirl,\n  cream cheese icing" };
     const saved = yield* log({
       restaurant,
       date: "2025-12",
@@ -402,18 +401,18 @@ it.effect("a backdated recap saves the menu and the meal in one Change", () =>
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("a receipt and later corrections keep each branch's base menu details separate", () =>
+it.effect("correcting the menu leaves past Orders, Reviews and other branches alone", () =>
   Effect.gen(function* () {
     yield* family;
-    const menu = { description: "Espresso with steamed milk", price: 5.25 };
-    const latte = { name: "Latte", description: "Oat latte", price: 6, modifications: "Oat milk" };
+    const menu = { description: "Espresso with steamed milk" };
+    const latte = { name: "Latte", description: "Oat latte", modifications: "Oat milk" };
     const reviews = [{ family_member: "I", rating: 4 }];
     const saved = yield* log({
       restaurant,
       reviews,
       orders: [
         { ...latte, menu, reviews },
-        { name: "Tea", price: 4, menu: { description: "Black" } },
+        { name: "Tea", menu: { description: "Black" } },
       ],
     });
     expect(saved.refused).toBeUndefined();
@@ -421,16 +420,19 @@ it.effect("a receipt and later corrections keep each branch's base menu details 
     const dish = () => get("dish", coffee.dish_id);
     expect(yield* dish()).toMatchObject(menu);
     expect(yield* get("order", coffee.id)).toMatchObject(latte);
-    expect(yield* get("dish", tea.dish_id)).toMatchObject({ description: "Black", price: null });
+    expect(yield* get("dish", tea.dish_id)).toMatchObject({ description: "Black" });
     const east = yield* log({
       restaurant: { ...restaurant, address: "East" },
-      orders: [{ name: "Latte", menu: { price: 3 } }],
+      orders: [{ name: "Latte", menu: { description: "Single shot" } }],
     });
     const [other] = east.orders as { dish_id: string }[];
     const id = "id-0002";
     const before = yield* get("visit", id);
-    const edit = yield* log({ id, orders: [{ id: coffee.id, menu: { price: 5.5 } }] });
-    expect(yield* dish()).toMatchObject({ ...menu, price: 5.5 });
+    const edit = yield* log({
+      id,
+      orders: [{ id: coffee.id, menu: { description: "Double espresso" } }],
+    });
+    expect(yield* dish()).toMatchObject({ description: "Double espresso" });
     expect(yield* get("visit", id)).toMatchObject({
       orders: before.orders,
       reviews: before.reviews,
@@ -440,19 +442,19 @@ it.effect("a receipt and later corrections keep each branch's base menu details 
 
     const next = yield* log({
       restaurant,
-      orders: [{ name: " LATTE ", price: 7, menu: { description: "Double espresso" } }],
+      orders: [{ name: " LATTE ", menu: { description: "Double espresso" } }],
     });
     expect(next.updated).toEqual([{ type: "dish", id: coffee.dish_id, name: "Latte" }]);
     const updated = yield* dish();
-    expect(updated).toMatchObject({ description: "Double espresso", price: 5.25 });
-    expect(yield* get("dish", other.dish_id)).toMatchObject({ price: 3, description: null });
-    const receipt = yield* log({
+    expect(updated).toMatchObject({ description: "Double espresso" });
+    expect(yield* get("dish", other.dish_id)).toMatchObject({ description: "Single shot" });
+    const corrected = yield* log({
       id,
-      orders: [
-        { id: coffee.id, price: 6.5, description: "Large latte", modifications: "Extra shot" },
-      ],
+      orders: [{ id: coffee.id, description: "Large latte", modifications: "Extra shot" }],
     });
-    expect(receipt.record).toMatchObject({ orders: [{ price: 6.5 }, tea] });
+    expect(corrected.record).toMatchObject({
+      orders: [{ description: "Large latte", modifications: "Extra shot" }, tea],
+    });
     expect(yield* dish()).toEqual(updated);
   }).pipe(Effect.provide(TestDatabase)),
 );
@@ -462,41 +464,48 @@ it.effect("all servings share one menu entry, even when only a later Order gives
     const saved = yield* log({
       restaurant,
       orders: [
-        { name: "Tea", price: 4, description: "Large" },
-        { name: "tea", price: 3, menu: { price: 2 } },
-        { name: "Toast", price: 1, menu: {} },
+        { name: "Tea", description: "Large" },
+        { name: "tea", menu: { description: "Earl Grey" } },
+        { name: "Toast", description: "Extra dark", menu: {} },
       ],
     });
     const [first, second, toast] = saved.orders as { dish_id: string }[];
     expect(first.dish_id).toBe(second.dish_id);
     const dish = first.dish_id;
-    expect(yield* get("dish", dish)).toMatchObject({ price: 2, description: null });
-    expect(yield* get("dish", toast.dish_id)).toMatchObject({ price: null });
-    const refill = { dish, name: "Refill", menu: { price: 0 } };
+    expect(yield* get("dish", dish)).toMatchObject({ description: "Earl Grey" });
+    expect(yield* get("dish", toast.dish_id)).toMatchObject({ description: null });
+    const refill = { dish, name: "Refill", menu: { description: "Black" } };
     const conflict = yield* log({
       restaurant,
-      orders: [refill, { name: "Tea", menu: { price: 3 } }],
+      orders: [refill, { name: "Tea", menu: { description: "Green" } }],
     });
     expect(conflict.refused).toMatch(/orders\.0.*orders\.1.*Tea/);
-    expect(yield* get("dish", dish)).toMatchObject({ price: 2 });
+    expect(yield* get("dish", dish)).toMatchObject({ description: "Earl Grey" });
     const next = yield* log({
       restaurant,
       orders: [refill, { name: "Tea", menu: { description: "Black" } }],
     });
     expect(next.updated).toEqual([{ type: "dish", id: dish, name: "Tea" }]);
-    expect(yield* get("dish", dish)).toMatchObject({ name: "Tea", price: 0, description: "Black" });
+    expect(yield* get("dish", dish)).toMatchObject({ name: "Tea", description: "Black" });
   }).pipe(Effect.provide(TestDatabase)),
 );
 
 it.effect("a correction by name selects or creates a Dish unless the Order gives a Dish id", () =>
   Effect.gen(function* () {
-    const saved = yield* log({ restaurant, orders: [{ name: "Soup", price: 4 }, { name: "Tea" }] });
+    const saved = yield* log({
+      restaurant,
+      orders: [{ name: "Soup", modifications: "Large" }, { name: "Tea" }],
+    });
     const [soup, tea] = saved.orders as { id: string; dish_id: string }[];
     const correct = (fields: object) =>
       log({ id: "id-0002", orders: [{ id: soup.id, ...fields }] });
     const existing = yield* correct({ name: " tea " });
     expect(existing.orders).toEqual([{ id: soup.id, dish_id: tea.dish_id }]);
-    expect(yield* get("order", soup.id)).toMatchObject({ name: "tea", dish: "Tea", price: 4 });
+    expect(yield* get("order", soup.id)).toMatchObject({
+      name: "tea",
+      dish: "Tea",
+      modifications: "Large",
+    });
     const wording = yield* correct({ dish: tea.dish_id, name: "Breakfast tea" });
     expect(wording.orders).toEqual(existing.orders);
     expect(yield* get("order", soup.id)).toMatchObject({ name: "Breakfast tea", dish: "Tea" });
@@ -547,7 +556,13 @@ it.effect(
         notes: '["Kit wants tea"]',
         attendees: [],
         orders: [
-          { id: first.id, price: null, ordered_by: ["I"], tasted_by: [], clear: ["modifications"] },
+          {
+            id: first.id,
+            description: null,
+            ordered_by: ["I"],
+            tasted_by: [],
+            clear: ["modifications"],
+          },
         ],
       });
       expect(edit.record).toMatchObject({
@@ -600,12 +615,11 @@ it.effect("indexed errors leave no new branch, meal, menu or Change", () =>
     expect(bad.refused).toMatch(/orders\.1:.*unknown/);
     expect(bad.refused).toMatch(/orders\.2:.*is_user/);
     expect(bad.refused).toMatch(/orders\.3:.*east/);
-    expect((yield* attempt([plate, { ...plate, price: 1.234 }])).refused).toContain(
-      "orders.1.price",
-    );
-    expect((yield* attempt([plate, { ...plate, menu: { price: 1.234 } }])).refused).toContain(
+    expect((yield* attempt([plate, { ...plate, price: 12 }])).refused).toContain("orders.1.price");
+    expect((yield* attempt([plate, { ...plate, menu: { price: 12 } }])).refused).toContain(
       "orders.1.menu.price",
     );
+    expect((yield* attempt([{ ...plate, clear: ["price"] }])).refused).toContain("orders.0.clear");
     expect((yield* attempt([{ ...plate, menu: { name: "Squid" } }])).refused).toContain(
       "orders.0.menu.name",
     );
