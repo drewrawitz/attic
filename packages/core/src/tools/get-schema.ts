@@ -97,9 +97,10 @@ export const DATA_KEYS = {
     replaced: "What was replaced.",
     next_due: "A reported date for follow-up, possibly a Partial date, not a Schedule.",
     odometer_miles:
-      "Optional nonnegative mileage observed on dated Work. Never assume a legacy odometer is in miles.",
+      "A finite nonnegative number observed on dated Work for one Item. Older data.odometer needs data.odometer_unit of mi or miles on that same Work. If both readings are present they must agree.",
     vehicle_service:
-      "Reserved for log_vehicle_service. One off-site visit has a purpose (service or paperwork) independent of Work kind, and an ordered services list. Each entry has a unique lowercase slug such as oil-change, tire-rotation or front-brake-inspection, an optional verbatim description and optional installed_part (slug, name, brand, model, size, part_number, data). Reuse slugs across visits. Sending services replaces the list. Paperwork can record registration_expires. The Work date determines which facts become current. If asked, resolve_current names each ambiguous fact and whether to use_new. Correct sourced values by Work id.",
+      "Reserved for log_vehicle_service. One off-site visit has a purpose (service or paperwork) independent of Work kind. Each performed entry in services has a unique lowercase slug such as oil-change or tire-rotation, optional verbatim description, installed_part (slug, name, brand, model, size, part_number, data) and benefits (service and description). Paperwork can record registration_expires. The Work date determines which facts become current. If asked, resolve_current names each ambiguous fact and whether to use_new. Correct sourced values by Work id. " +
+      "Keep recommendations separate: original description, optional service (reuse the performed slug), next_due, at_miles or in_miles, whichever_first and declined. Never copy a recommendation into Work data.next_due. Sending services or recommendations replaces that whole list, including any benefits within services.",
   },
   vendor: {
     phone: "A phone number to reach them on.",
@@ -259,6 +260,8 @@ export const getSchema = defineTool({
         conventions: CONVENTIONS,
         vehicles:
           "Use search with family_member for an owner's Belongings. Pass the Item id as vehicle to get_vehicle for specifications and current Parts, or use section documents for attachments to the Item and its Work. A link alone does not prove purchase. Use section history with service tire-rotation for whole visits that included a rotation. Follow next_offset for older Work. Omit service for all Work and full Costs. Use log_work for shared expenses. " +
+          "Reference and history show mileage.last across all Work. For miles since installation, pass its Work id as since_work in history. Report distance_miles through the date shown. Keep today's dashboard reading in conversation only. " +
+          "Use section advice with service tire-rotation for rotation recommendations and terms from the current installation. Omit service to include prose recommendations. A relative threshold_miles uses only that Work's reliable mileage. Reference shows source_work_id on sourced Parts and registration_expires_work_id for a sourced renewal. " +
           "On an Item, get_record lists vehicle_fact_sources (id, fact, work_id). Each row links item_id to the Work that established part:<slug> or registration_expires. The matching snapshot is in work.data.vehicle_service.services[].installed_part (slug plus the Part fields) or work.data.vehicle_service.registration_expires. No row means the source is unverified. Never infer it from a matching purchase.",
         vehicle_costs: {
           description:

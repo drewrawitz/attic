@@ -36,6 +36,7 @@ it.effect("a performed slug finds the whole visit and both Receipts behind six n
       date: "2023-06-12",
       vendor: "Kite Auto",
       cost: 850,
+      odometer_miles: 20000,
     };
     const saved = answer(
       yield* callAsClient(logVehicleService, {
@@ -107,6 +108,7 @@ it.effect("a performed slug finds the whole visit and both Receipts behind six n
         vendor_id,
         purpose: "service",
         shared: false,
+        mileage_issue: null,
         services: services.map(({ slug, description }) => ({
           slug,
           description: description ?? null,
@@ -135,8 +137,8 @@ it.effect("a move preserves legacy Work, including a Schedule, without counting 
       VALUES ('check','car','Check',365,'2027-01-01')`;
     yield* sql`INSERT INTO work (id, title, kind, date, cost_cents, property_id, schedule_id, data) VALUES
       ('both','Routine check','maintenance','2025',0,'old','check','{"vehicle_service":"old"}'),
-      ('only','Service','repair','2024',NULL,'old','check','{}'),
-      ('shared','Inspection','inspection','2023',4000,NULL,'check','{}'),
+      ('only','Service','repair','2024',NULL,'old','check','{"odometer":12000,"odometer_unit":"mi"}'),
+      ('shared','Inspection','inspection','2023',4000,NULL,'check','{"odometer_miles":13000}'),
       ('legacy','Renewal','other','2022',NULL,'old',NULL,'{"vehicle_service":{"services":["tire-rotation"]}}'),
       ('fee','Fee','inspection',NULL,1234,NULL,NULL,'{"vehicle_service":{"purpose":"paperwork","services":[]}}'),
       ('independent','Inspection','inspection','2024',4000,NULL,NULL,'{}')`;
@@ -147,6 +149,7 @@ it.effect("a move preserves legacy Work, including a Schedule, without counting 
     const car = yield* history();
     expect(car).toMatchObject({
       work_count: 5,
+      mileage: { last: { id: "only", miles: 12000 }, excluded: [{ id: "shared", miles: null }] },
       work: [
         { id: "both", shared: false, cost: 0, purpose: "service", services: [] },
         { id: "only", shared: false, cost: null, purpose: "service" },
@@ -174,6 +177,7 @@ it.effect("a move preserves legacy Work, including a Schedule, without counting 
       },
     });
     expect(yield* history({ vehicle: "other" })).toMatchObject({
+      mileage: { last: null, excluded: [{ id: "shared", issue: expect.stringMatching(/Shared/) }] },
       work: [
         { id: "independent", shared: false },
         { id: "shared", shared: true },
@@ -275,32 +279,176 @@ it.effect("one page of Work and all its evidence take a fixed number of reads", 
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("history alone accepts a performed slug and a nonnegative integer offset", () =>
-  Effect.gen(function* () {
-    yield* garage;
-    for (const service of ["Tire-rotation", "rotation ", "", "oil--change"]) {
-      expect((yield* history({ service })).refused).toContain("service");
-    }
-    for (const offset of [-1, 0.5])
-      expect((yield* history({ offset })).refused).toContain("offset");
-    for (const section of [undefined, "reference", "documents"]) {
-      for (const field of [{ service: "check" }, { offset: 0 }]) {
-        expect(
-          answer(
-            yield* callAsClient(getVehicle, {
-              vehicle: "car",
-              ...(section ? { section } : {}),
-              ...field,
-            }),
-          ).refused,
-        ).toMatch(/service.*offset.*history/);
+it.effect(
+  "history alone accepts a baseline Work id, even when advice uses the same service slug",
+  () =>
+    Effect.gen(function* () {
+      yield* garage;
+      for (const service of ["Tire-rotation", "rotation ", "", "oil--change"]) {
+        expect((yield* history({ service })).refused).toContain("service");
       }
-    }
-    expect(yield* history({ service: null, offset: null })).toMatchObject({
-      work_count: 0,
-      offset: 0,
+      for (const offset of [-1, 0.5])
+        expect((yield* history({ offset })).refused).toContain("offset");
+      for (const section of [undefined, "reference", "documents"]) {
+        for (const field of [{ service: "check" }, { offset: 0 }, { since_work: "check" }]) {
+          expect(
+            answer(
+              yield* callAsClient(getVehicle, {
+                vehicle: "car",
+                ...(section ? { section } : {}),
+                ...field,
+              }),
+            ).refused,
+          ).toMatch(/service.*offset.*history/);
+        }
+      }
+      expect(
+        (yield* history({ section: "advice", service: "check", since_work: "check" })).refused,
+      ).toContain("since_work");
+      expect((yield* history({ since_work: 10 })).refused).toContain("since_work");
+      expect((yield* history({ current_miles: 24100 })).refused).toContain("current_miles");
+      expect(yield* history({ service: null, offset: null, since_work: null })).toMatchObject({
+        work_count: 0,
+        offset: 0,
+        work: [],
+        totals: [],
+      });
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("only numeric, dated, unambiguous miles count, and excluded Work stays findable", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    yield* sql`INSERT INTO work (id, title, kind, date, data) VALUES
+      ('a','Delivery','other','2020','{"odometer_miles":0}'),
+      ('b','Check','inspection','2021','{"odometer_miles":12.5,"odometer":12.5,"odometer_unit":" Miles "}'),
+      ('c','Check','inspection','2022','{"odometer":13}'),
+      ('d','Check','inspection','2023','{"odometer":14,"odometer_unit":"km","odometer_miles":14}'),
+      ('e','Check','inspection','2024','{"odometer":15,"odometer_unit":"mi","odometer_miles":16}'),
+      ('f','Check','inspection','2025','{"odometer_miles":-1}'),
+      ('g','Check','inspection','2025','{"odometer":true,"odometer_unit":"mi"}'),
+      ('h','Check','inspection','2025','{"odometer_miles":"20"}'),
+      ('i','Check','inspection','2025','{"odometer_miles":1e500}'),
+      ('j','Check','inspection',NULL,'{"odometer_miles":30}'),
+      ('k','Check','inspection','2026','{"odometer_miles":40}')`;
+    yield* sql`INSERT INTO work_items SELECT id, 'car' FROM work`;
+    yield* sql`INSERT INTO work_items VALUES ('k','other')`;
+    const result = yield* history({ since_work: "a", service: "none" });
+    expect(result).toMatchObject({
       work: [],
-      totals: [],
+      mileage: {
+        baseline: { id: "a", miles: 0 },
+        last: { id: "b", miles: 12.5 },
+        distance_miles: 12.5,
+        through: "2021",
+        lists_cut: expect.stringMatching(/unfiltered history/),
+      },
     });
+    expect(result.mileage).toHaveProperty("excluded.length", 5);
+    const issues = {
+      c: /unit/,
+      d: /unit/,
+      e: /Conflicting/,
+      f: /Invalid/,
+      g: /Invalid/,
+      h: /Invalid/,
+      i: /Invalid/,
+      j: /Undated/,
+      k: /Shared/,
+    };
+    for (const [id, issue] of Object.entries(issues)) {
+      const { mileage } = yield* history({ since_work: id });
+      expect(mileage).toMatchObject({
+        baseline: { id, miles: null },
+        reason: expect.stringMatching(issue),
+      });
+      expect(mileage).not.toHaveProperty("distance_miles");
+    }
+    expect((yield* history({ offset: 10 })).work).toMatchObject([
+      { id: "j", odometer_miles: null, mileage_issue: expect.stringMatching(/Undated/) },
+    ]);
+    expect(answer(yield* callAsClient(getRecord, { type: "work", id: "e" }))).toMatchObject({
+      data: { odometer_miles: 16, odometer: 15, odometer_unit: "mi" },
+    });
+    expect(yield* sql`SELECT * FROM changes`).toEqual([]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("one observation cannot establish zero miles, but two different visits can", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    yield* sql`INSERT INTO work (id, title, kind, date, data) VALUES
+      ('first','Install','other','2024','{"odometer_miles":10}'),
+      ('second','Check','other','2025','{}'),
+      ('foreign','Other','other','2025','{"odometer_miles":11}')`;
+    yield* sql`INSERT INTO work_items VALUES ('first','car'), ('second','car'), ('foreign','other')`;
+    const since = history({ since_work: "first" });
+    const one = yield* since;
+    expect(one.mileage).toMatchObject({
+      last: { id: "first" },
+      reason: expect.stringMatching(/No later/),
+    });
+    expect(one.mileage).not.toHaveProperty("distance_miles");
+    expect((yield* history({ since_work: "second" })).mileage).toMatchObject({
+      baseline: { id: "second", miles: null },
+      reason: expect.stringMatching(/No mileage.*baseline/),
+    });
+    for (const since_work of ["absent", "foreign"]) {
+      expect((yield* history({ since_work })).refused).toMatch(/vehicle.*since_work/);
+    }
+    yield* sql`UPDATE work SET data = '{"odometer":10,"odometer_unit":"mi"}' WHERE id = 'second'`;
+    expect((yield* since).mileage).toMatchObject({ distance_miles: 0, through: "2025" });
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("overlaps, ties and decreases block only the affected endpoint or interval", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    yield* sql`INSERT INTO work (id, title, kind, date, data)
+      SELECT key, 'Check', 'inspection', value, json_object('odometer_miles', key * 1000)
+        FROM json_each('["2023", "2024", "2024-01", "2024-02", "2024-03", "2024-04", "2024-05-06"]')`;
+    yield* sql`INSERT INTO work_items SELECT id,'car' FROM work`;
+    const since = history({ since_work: "0" });
+    const overlap = yield* since;
+    expect(overlap.mileage).toMatchObject({
+      last: null,
+      reason: expect.stringMatching(/overlap/),
+      candidates: [
+        { id: "6", miles: 6000 },
+        { id: "1", miles: 1000 },
+      ],
+    });
+    expect(overlap.mileage).not.toHaveProperty("distance_miles");
+    yield* sql`UPDATE work SET date = '2024-05-06' WHERE id = '1'`;
+    expect((yield* since).mileage).toMatchObject({
+      last: null,
+      reason: expect.stringMatching(/tie/),
+    });
+    yield* sql`UPDATE work SET date = '2025' WHERE id = '1'`;
+    const decrease = {
+      last: null,
+      reason: expect.stringMatching(/decreased/),
+      lists_cut: expect.stringMatching(/query/),
+    };
+    expect((yield* since).mileage).toMatchObject(decrease);
+    expect(answer(yield* callAsClient(getVehicle, { vehicle: "car" })).mileage).toMatchObject(
+      decrease,
+    );
+    yield* sql`INSERT INTO work (id, title, kind, date, data) VALUES ('7','Check','inspection','2026','{"odometer_miles":7000}')`;
+    yield* sql`INSERT INTO work_items VALUES ('7','car')`;
+    const recovered = yield* since;
+    expect(recovered.mileage).toMatchObject({
+      last: { id: "7" },
+      conflicts: [{ prior_id: "6", prior_miles: 6000, id: "1", miles: 1000 }],
+      reason: expect.stringMatching(/decreased/),
+    });
+    expect(recovered.mileage).not.toHaveProperty("distance_miles");
+    yield* sql`UPDATE work SET date = '2024' WHERE id = '1'`;
+    expect((yield* history({ since_work: "5" })).mileage).toMatchObject({
+      last: { id: "7" },
+      reason: expect.stringMatching(/overlap/),
+    });
+    yield* sql`UPDATE work SET date = '2024-01' WHERE id = '1'`;
+    expect((yield* history({ since_work: "5" })).mileage).toMatchObject({ distance_miles: 2000 });
   }).pipe(Effect.provide(TestDatabase)),
 );

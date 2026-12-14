@@ -308,6 +308,29 @@ it.effect("an invalid recap leaves no Work, Vendor or Change, even at the last s
       yield* invalid({ services: [...fifty.slice(1), { slug: "oil-change", cost: 10 }] }),
     ).toContain("services.49.cost");
     expect(yield* invalid({ services: [...fifty, { slug: "extra" }] })).toContain("50");
+    const benefit = { service: "oil-change", description: "First refill free" };
+    const list = fifty.map(() => benefit);
+    const withBenefits = (benefits: object[]) => ({ services: [{ slug: "check", benefits }] });
+    expect(yield* invalid(withBenefits([...list, benefit]))).toContain("50");
+    expect(yield* invalid({ recommendations: [...list, benefit] })).toContain("50");
+    expect(yield* invalid(withBenefits([...list.slice(1), { ...benefit, cost: 0 }]))).toContain(
+      "services.0.benefits.49.cost",
+    );
+    for (const [patch, field] of [
+      [{ description: "  " }, "description"],
+      [{ service: "Oil" }, "service"],
+      [{ installed_part: {} }, "installed_part"],
+      [{ next_due: "2025-02-29" }, "next_due"],
+      [{ at_miles: -1 }, "at_miles"],
+      [{ in_miles: Infinity }, "in_miles"],
+      [{ at_miles: 0, in_miles: 0 }, "in_miles"],
+      [{ at_miles: 0, whichever_first: true }, "whichever_first"],
+      [{ next_due: "2027", whichever_first: true }, "whichever_first"],
+    ] as const) {
+      expect(
+        yield* invalid({ recommendations: [...list.slice(1), { ...benefit, ...patch }] }),
+      ).toContain(`recommendations.49.${field}`);
+    }
     expect(yield* sql`SELECT * FROM work`).toEqual([]);
     expect(yield* sql`SELECT * FROM vendors`).toEqual([]);
     expect(yield* sql`SELECT * FROM changes`).toEqual([]);

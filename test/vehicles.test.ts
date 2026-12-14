@@ -251,6 +251,117 @@ test(
 );
 
 test(
+  "distance follows the installation and last dated mileage across pages, a correction and undo",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const cars = yield* call("save_item", {
+        items: [{ name: "Testroad Pearl" }, { name: "Testroad Onyx" }],
+      });
+      const [{ id: vehicle }, { id: other }] = cars.created as Listed[];
+      const rotation = {
+        service: "tire-rotation",
+        description: "Rotate in 5,000 miles",
+        in_miles: 5000,
+      };
+      const installation = yield* call("log_vehicle_service", {
+        vehicle,
+        title: "Testroad Tires",
+        kind: "maintenance",
+        services: [{ slug: "mount-tires", installed_part: { slug: "tires", name: "Touring" } }],
+        recommendations: [rotation],
+        date: "2024-02",
+        odometer_miles: 20000,
+      });
+      const since_work = (installation.record as Listed).id;
+      const history = { vehicle, section: "history", since_work };
+      const read = call("get_vehicle", history);
+      const advice = call("get_vehicle", { vehicle, section: "advice", service: rotation.service });
+      expect((yield* read).mileage).toMatchObject({ reason: expect.stringMatching(/No later/) });
+      const inspection = yield* call("log_vehicle_service", {
+        vehicle,
+        title: "Testroad Safety",
+        kind: "inspection",
+        services: [{ slug: "inspection" }],
+        date: "2025-03-11",
+        vendor: "Testroad Auto",
+        odometer_miles: 23500,
+      });
+      const last = {
+        id: (inspection.record as Listed).id,
+        title: "Testroad Safety",
+        vendor: "Testroad Auto",
+        date: "2025-03-11",
+        miles: 23500,
+      };
+      const visit = { title: "Testroad Check", kind: "inspection", item_ids: [vehicle] };
+      const saved = yield* call("log_work", {
+        work: [
+          ...Array.from({ length: 5 }, (_, i) => ({ ...visit, date: `2025-0${4 + i}` })),
+          { ...visit, date: "2023", data: { odometer: 19000, odometer_unit: "mi" } },
+          {
+            ...visit,
+            date: "2025-09",
+            item_ids: [vehicle, other],
+            data: { odometer_miles: 32000 },
+          },
+          { ...visit, date: "2025-10", data: { odometer: 40000, odometer_unit: "km" } },
+        ],
+      });
+      expect(saved.created).toHaveLength(8);
+      const changes = call("query", { sql: "SELECT count(*) AS n FROM changes" });
+      const before = yield* changes;
+      const expected = {
+        baseline: { id: since_work, title: "Testroad Tires", date: "2024-02", miles: 20000 },
+        last,
+        distance_miles: 3500,
+        through: last.date,
+        excluded: [
+          { issue: expect.stringMatching(/unit/) },
+          { issue: expect.stringMatching(/Shared/) },
+        ],
+      };
+      const first = yield* read;
+      expect(first).toMatchObject({ next_offset: 5, mileage: expected });
+      const filtered = yield* call("get_vehicle", { ...history, service: "mount-tires" });
+      expect(filtered).toMatchObject({
+        work: [{ id: since_work, odometer_miles: 20000, recommendations: [rotation] }],
+        mileage: expected,
+      });
+      expect(yield* call("get_vehicle", { ...history, offset: first.next_offset })).toMatchObject({
+        work: [{}, {}, { id: last.id }, { id: since_work }, { odometer_miles: 19000 }],
+        mileage: expected,
+      });
+      expect(yield* call("get_vehicle", { vehicle })).toMatchObject({
+        mileage: { last },
+        parts: { tires: { source_work_id: since_work } },
+      });
+      const terms = yield* advice;
+      expect(terms.advice).toMatchObject([
+        { work_id: since_work, baseline_miles: 20000, threshold_miles: 25000 },
+      ]);
+      expect((yield* call("get_vehicle", { ...history, vehicle: other })).refused).toContain(
+        "since_work",
+      );
+      const { baseline } = first.mileage as { baseline: { miles: number } };
+      expect(24100 - baseline.miles).toBe(4100);
+      expect(yield* changes).toEqual(before);
+      const correction = yield* call("log_vehicle_service", {
+        vehicle,
+        id: since_work,
+        odometer_miles: 20100,
+      });
+      expect((yield* read).mileage).toMatchObject({ distance_miles: 3400 });
+      expect((yield* advice).advice).toMatchObject([
+        { baseline_miles: 20100, threshold_miles: 25100 },
+      ]);
+      yield* call("undo", { change_id: correction.change_id });
+      expect((yield* read).mileage).toEqual(first.mileage);
+      expect(yield* advice).toEqual(terms);
+    }),
+  ),
+);
+
+test(
   "D1 saves a backfill and a renewal by event date, and replays only the original decisions after undo",
   asClient((call) =>
     Effect.gen(function* () {
@@ -313,7 +424,17 @@ test(
       const undone = yield* call("undo", { change_id: saved.change_id });
       expect((yield* item).data).toHaveProperty("registration_expires", "2027-06");
       yield* call("undo", { change_id: undone.change_id });
-      expect((yield* call("get_vehicle", { vehicle })).registration_expires).toBe("2028-06");
+      const renewalId = (saved.record as Fields).id;
+      expect(yield* call("get_vehicle", { vehicle })).toMatchObject({
+        registration_expires: "2028-06",
+        registration_expires_work_id: renewalId,
+        parts: { tires: { source_work_id: id } },
+      });
+      expect((yield* call("get_vehicle", { vehicle, section: "history" })).work).toMatchObject([
+        { id: renewalId, registration_expires: "2028-06" },
+        { registration_expires: "2027-06" },
+        { id, services: [fit("B")] },
+      ]);
       const overlap = { ...renewal, date: "2027-01-25", registration_expires: "2028-03" };
       expect((yield* call("log_vehicle_service", overlap)).refused).toContain("resolve_current");
       const resolved = yield* call("log_vehicle_service", {
@@ -322,6 +443,112 @@ test(
       });
       expect(resolved.facts).toEqual({ current: ["registration_expires"], historical: [] });
       expect((yield* item).data).toHaveProperty("registration_expires", "2028-03");
+    }),
+  ),
+);
+
+test(
+  "advice follows the original Work and only the current set's rotation terms survive a replacement",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const car = yield* call("save_item", { name: "Testroad Touring" });
+      const vehicle = (car.record as Fields).id;
+      const visit = { vehicle, kind: "maintenance", title: "Testroad Tires" };
+      const installed_part = { slug: "tires", name: "Touring", size: "205/55 R16" };
+      const service = "tire-rotation";
+      const fit = (description: string) => ({
+        slug: "mount-tires",
+        installed_part,
+        benefits: [{ service, description }],
+      });
+      const original = fit("  Rotations included for the life of this set. ");
+      const oil = { service: "oil-change", description: "Change in 5k", in_miles: 5000 };
+      const recap = {
+        ...visit,
+        vendor: "Testroad West",
+        date: "2024-01",
+        odometer_miles: 48250,
+        services: [original],
+        recommendations: [oil],
+        idempotency_key: "testroad-terms",
+      };
+      const state = call("query", {
+        sql: `SELECT count(*) AS changes,
+        (SELECT count(*) FROM work) AS visits, (SELECT count(*) FROM vendors) AS vendors,
+        (SELECT count(*) FROM vehicle_fact_sources) AS sources FROM changes`,
+      });
+      const before = yield* state;
+      expect(before.rows).toHaveLength(1);
+      const bad = yield* call("log_vehicle_service", {
+        ...recap,
+        recommendations: [...Array.from({ length: 49 }, () => oil), { ...oil, at_miles: 53250 }],
+      });
+      expect(bad.refused).toContain("recommendations.49.in_miles");
+      expect(yield* state).toEqual(before);
+      const first = yield* call("log_vehicle_service", recap);
+      const id = (first.record as Fields).id;
+      expect(yield* call("log_vehicle_service", recap)).toMatchObject({
+        change_id: first.change_id,
+        replayed: true,
+      });
+      const receipt = yield* stored(call, aFile("Testroad tire purchase"), {
+        title: "Testroad Terms",
+        text: "PRIVATE-INVOICE",
+        attach_to: [{ type: "work", id }],
+      });
+      const advice = { vehicle, section: "advice" };
+      const leads = call("get_vehicle", { ...advice, service });
+      const initial = yield* leads;
+      expect(initial.advice).toMatchObject([
+        {
+          ...original.benefits[0],
+          kind: "benefit",
+          part_slug: "tires",
+          work_id: id,
+          vendor: recap.vendor,
+          documents: [{ id: receipt, kind: "receipt" }],
+        },
+      ]);
+      expect(initial.note).toContain("eligibility");
+      expect(JSON.stringify(initial)).not.toContain("PRIVATE");
+      expect(
+        (yield* call("get_vehicle", { vehicle, section: "history", service })).work_count,
+      ).toBe(0);
+      const second = fit("First rotation only");
+      const replacement = yield* call("log_vehicle_service", {
+        ...visit,
+        vendor: "Testroad East",
+        date: "2025",
+        services: [second, { slug: oil.service }],
+        recommendations: [{ ...oil, description: "Return in 5k" }],
+      });
+      const next = (replacement.record as Fields).id;
+      expect((yield* leads).advice).toMatchObject([
+        {
+          ...second.benefits[0],
+          vendor: "Testroad East",
+          work_id: next,
+          documents: [],
+        },
+      ]);
+      const reference = call("get_vehicle", { vehicle });
+      expect((yield* reference).parts).toEqual({
+        tires: { name: "Touring", size: installed_part.size, source_work_id: next },
+      });
+      const history = yield* call("get_vehicle", { vehicle, section: "history" });
+      expect(history.work).toMatchObject([
+        { id: next, services: [second, { slug: oil.service }] },
+        { id, services: [original], recommendations: [oil], documents: [{ id: receipt }] },
+      ]);
+      const oils = call("get_vehicle", { ...advice, service: oil.service });
+      expect((yield* oils).advice).toMatchObject([
+        { status: "open", mileage_issue: expect.any(String) },
+        { status: "satisfied", threshold_miles: 53250, work_id: id },
+      ]);
+      yield* call("undo", { change_id: replacement.change_id });
+      expect(yield* leads).toEqual(initial);
+      expect((yield* reference).parts).toMatchObject({ tires: { source_work_id: id } });
+      expect((yield* oils).advice).toMatchObject([{ status: "open", threshold_miles: 53250 }]);
     }),
   ),
 );

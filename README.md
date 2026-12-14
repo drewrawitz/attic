@@ -18,7 +18,13 @@ For one shop visit, give `log_vehicle_service` the same `vehicle`, a `kind` and 
 
 For a replacement, include the Part on the service, for example `{"slug":"mount-tires","installed_part":{"slug":"tires","name":"All-season tires","size":"205/55 R16"}}`. For a renewal, give `purpose: "paperwork"` and `registration_expires: "2028-06"`. The visit date decides what becomes current on the Item, independently for each fact. If Attic asks which is current, use `resolve_current` with your answer. One `undo` reverses the visit and its Item changes together.
 
+Record the shop's advice separately, for example `recommendations: [{"service":"oil-change","description":"Change at 53,250 miles or in March, whichever comes first.","at_miles":53250,"next_due":"2027-03","whichever_first":true}]`. At 52,800 miles that leaves 450 miles to the mileage limit. March still matters. For “in 5,000 miles” use `in_miles: 5000` instead of `at_miles`. Only a reliable reading from that visit can establish the threshold.
+
+Ask “Where can I get the next rotation?” with `get_vehicle`, `section: "advice"` and `service: "tire-rotation"`. Include `benefits: [{"service":"tire-rotation","description":"Free rotations for the life of this set"}]` on the installation service to keep the terms with that purchase. The answer points to the shop and Documents for the current set. Check eligibility with the shop. History keeps the original terms after a replacement.
+
 Ask “When was the last rotation?” with `get_vehicle`, `section: "history"` and `service: "tire-rotation"`. Each match shows the whole visit, including the other services and links to its Documents. Follow `next_offset` for older Work. Omit `service` to include unstructured Work and see Costs across all pages, with shared expenses separate.
+
+For “How far have these tires traveled?”, pass the installation's Work id as `since_work` in history. If they went on at 20,000 miles and the last reliable reading was 23,500 at an inspection, that's 3,500 miles through the inspection. If the dashboard reads 24,100 today, your client can answer 4,100 miles without saving the reading. Older Work with `data.odometer` needs `data.odometer_unit` of `mi` or `miles` on the same record.
 
 Attic has no app. Your own AI clients connect to a remote MCP server on Cloudflare (Workers, D1, R2, KV). One deployment serves one User.
 
