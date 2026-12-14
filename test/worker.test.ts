@@ -252,7 +252,10 @@ test(
       vehicles: expect.stringContaining("vehicle_fact_sources"),
       data_keys: {
         item: { vehicle_specs: expect.stringContaining("driver-wiper") },
-        work: { vehicle_service: expect.stringContaining("log_vehicle_service") },
+        work: {
+          vehicle_service: expect.stringContaining("log_vehicle_service"),
+          odometer_miles: expect.stringContaining("odometer_unit"),
+        },
       },
     });
   }),
@@ -279,10 +282,15 @@ test(
     }
     expect(result.tools.find(({ name }) => name === "get_vehicle")).toMatchObject({
       annotations: { readOnlyHint: true },
+      description: expect.stringMatching(/dashboard.*conversation/),
       inputSchema: {
         required: ["vehicle"],
         additionalProperties: false,
-        properties: { service: expect.any(Object), offset: expect.any(Object) },
+        properties: {
+          service: expect.any(Object),
+          offset: expect.any(Object),
+          since_work: expect.any(Object),
+        },
       },
     });
     expect(result.tools.find(({ name }) => name === "log_vehicle_service")).toMatchObject({

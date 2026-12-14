@@ -20,6 +20,8 @@ For a replacement, include the Part on the service, for example `{"slug":"mount-
 
 Ask “When was the last rotation?” with `get_vehicle`, `section: "history"` and `service: "tire-rotation"`. Each match shows the whole visit, including the other services and links to its Documents. Follow `next_offset` for older Work. Omit `service` to include unstructured Work and see Costs across all pages, with shared expenses separate.
 
+For “How far have these tires traveled?”, pass the installation's Work id as `since_work` in history. If they went on at 20,000 miles and the last reliable reading was 23,500 at an inspection, that's 3,500 miles through the inspection. If the dashboard reads 24,100 today, your client can answer 4,100 miles without saving the reading. Older Work with `data.odometer` needs `data.odometer_unit` of `mi` or `miles` on the same record.
+
 Attic has no app. Your own AI clients connect to a remote MCP server on Cloudflare (Workers, D1, R2, KV). One deployment serves one User.
 
 ## Layout

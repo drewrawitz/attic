@@ -251,6 +251,99 @@ test(
 );
 
 test(
+  "distance follows the installation and last dated mileage across pages, a correction and undo",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const cars = yield* call("save_item", {
+        items: [{ name: "Testroad Pearl" }, { name: "Testroad Onyx" }],
+      });
+      const [{ id: vehicle }, { id: other }] = cars.created as Listed[];
+      const installation = yield* call("log_vehicle_service", {
+        vehicle,
+        title: "Testroad Tires",
+        kind: "maintenance",
+        services: [{ slug: "mount-tires" }],
+        date: "2024-02",
+        odometer_miles: 20000,
+      });
+      const since_work = (installation.record as Listed).id;
+      const history = { vehicle, section: "history", since_work };
+      const read = call("get_vehicle", history);
+      expect((yield* read).mileage).toMatchObject({ reason: expect.stringMatching(/No later/) });
+      const inspection = yield* call("log_vehicle_service", {
+        vehicle,
+        title: "Testroad Safety",
+        kind: "inspection",
+        services: [{ slug: "inspection" }],
+        date: "2025-03-11",
+        vendor: "Testroad Auto",
+        odometer_miles: 23500,
+      });
+      const last = {
+        id: (inspection.record as Listed).id,
+        title: "Testroad Safety",
+        vendor: "Testroad Auto",
+        date: "2025-03-11",
+        miles: 23500,
+      };
+      const visit = { title: "Testroad Check", kind: "inspection", item_ids: [vehicle] };
+      const saved = yield* call("log_work", {
+        work: [
+          ...Array.from({ length: 5 }, (_, i) => ({ ...visit, date: `2025-0${4 + i}` })),
+          { ...visit, date: "2023", data: { odometer: 19000, odometer_unit: "mi" } },
+          {
+            ...visit,
+            date: "2025-09",
+            item_ids: [vehicle, other],
+            data: { odometer_miles: 32000 },
+          },
+          { ...visit, date: "2025-10", data: { odometer: 40000, odometer_unit: "km" } },
+        ],
+      });
+      expect(saved.created).toHaveLength(8);
+      const changes = call("query", { sql: "SELECT count(*) AS n FROM changes" });
+      const before = yield* changes;
+      const expected = {
+        baseline: { id: since_work, title: "Testroad Tires", date: "2024-02", miles: 20000 },
+        last,
+        distance_miles: 3500,
+        through: last.date,
+        excluded: [
+          { issue: expect.stringMatching(/unit/) },
+          { issue: expect.stringMatching(/Shared/) },
+        ],
+      };
+      const first = yield* read;
+      expect(first).toMatchObject({ next_offset: 5, mileage: expected });
+      const filtered = yield* call("get_vehicle", { ...history, service: "mount-tires" });
+      expect(filtered).toMatchObject({
+        work: [{ id: since_work, odometer_miles: 20000 }],
+        mileage: expected,
+      });
+      expect(yield* call("get_vehicle", { ...history, offset: first.next_offset })).toMatchObject({
+        work: [{}, {}, { id: last.id }, { id: since_work }, { odometer_miles: 19000 }],
+        mileage: expected,
+      });
+      expect((yield* call("get_vehicle", { vehicle })).mileage).toMatchObject({ last });
+      expect((yield* call("get_vehicle", { ...history, vehicle: other })).refused).toContain(
+        "since_work",
+      );
+      const { baseline } = first.mileage as { baseline: { miles: number } };
+      expect(24100 - baseline.miles).toBe(4100);
+      expect(yield* changes).toEqual(before);
+      const correction = yield* call("log_vehicle_service", {
+        vehicle,
+        id: since_work,
+        odometer_miles: 20100,
+      });
+      expect((yield* read).mileage).toMatchObject({ distance_miles: 3400 });
+      yield* call("undo", { change_id: correction.change_id });
+      expect((yield* read).mileage).toEqual(first.mileage);
+    }),
+  ),
+);
+
+test(
   "D1 saves a backfill and a renewal by event date, and replays only the original decisions after undo",
   asClient((call) =>
     Effect.gen(function* () {

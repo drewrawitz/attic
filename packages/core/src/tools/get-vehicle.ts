@@ -3,12 +3,25 @@ import { SqlClient } from "effect/sql";
 import { formatRow, isObject, type JsonObject } from "../output.ts";
 import { compact, jsonList, jsonRows, rowsIn } from "../sql.ts";
 import { defineTool, optional, ToolError } from "../tool.ts";
+import {
+  MILEAGE_COLUMNS,
+  MILEAGE_TABLES,
+  mileageFrom,
+  type MileageRow,
+} from "../vehicle-distance.ts";
+import { ON_VEHICLE } from "../vehicle-mileage.ts";
 import { vehicleSlug, vehicleWith } from "../vehicle.ts";
 import { cutLists, MOST_ENTRIES } from "./get-record.ts";
 
-// As in get_record, one piece of Work can name the Item both ways.
-const ON_VEHICLE = `(work.id IN (SELECT work_id FROM work_items WHERE item_id = ?1)
-                     OR work.schedule_id IN (SELECT id FROM maintenance_schedules WHERE item_id = ?1))`;
+const REFERENCE = compact(`
+  WITH ${MILEAGE_TABLES}
+  SELECT ${MILEAGE_COLUMNS},
+         ${jsonRows(
+           ["id", "name"],
+           `SELECT id, name FROM family_members
+             WHERE id IN (SELECT family_member_id FROM item_owners WHERE item_id = ?1)
+             ORDER BY name, id LIMIT ${MOST_ENTRIES + 1}`,
+         )} AS owners`);
 
 // Limit Documents separately from their links. A single file can be on both the Item
 // and several pieces of Work.
@@ -43,24 +56,23 @@ const PERFORMED = `FROM json_each(work.data, '$.vehicle_service.services') AS se
 // every date that could be latest is a prefix of the greatest ISO date. A year
 // can be a candidate even when months of earlier Work push it off the first page.
 const HISTORY = compact(`
-  WITH matching AS (
+  WITH ${MILEAGE_TABLES}, matching AS (
     SELECT work.id, work.date, work.cost_cents,
            CASE work.data ->> '$.vehicle_service.purpose'
              WHEN 'service' THEN 'service' WHEN 'paperwork' THEN 'paperwork'
              ELSE CASE WHEN work.kind IN ('inspection', 'repair', 'maintenance')
                        THEN 'service' ELSE 'unclassified' END
            END AS purpose,
-           (EXISTS (SELECT 1 FROM work_items WHERE work_id = work.id AND item_id <> ?1)
-            OR EXISTS (SELECT 1 FROM maintenance_schedules WHERE id = work.schedule_id AND item_id <> ?1)) AS shared
-      FROM work WHERE ${ON_VEHICLE}
-       AND (?2 IS NULL OR EXISTS (SELECT 1 ${PERFORMED} AND service.value ->> 'slug' = ?2))
+           mileage.shared, mileage.miles AS odometer_miles, mileage.issue AS mileage_issue
+      FROM work JOIN mileage ON mileage.id = work.id
+     WHERE ?3 IS NULL OR EXISTS (SELECT 1 ${PERFORMED} AND service.value ->> 'slug' = ?3)
   ), latest AS (
     SELECT id, date FROM matching
      WHERE date = substr((SELECT max(date) FROM matching), 1, length(date))
   ), page AS (
-    SELECT * FROM matching ORDER BY date DESC, id LIMIT ${PAGE} OFFSET ?3
+    SELECT * FROM matching ORDER BY date DESC, id LIMIT ${PAGE} OFFSET ?4
   )
-  SELECT (SELECT count(*) FROM matching) AS work_count,
+  SELECT ${MILEAGE_COLUMNS}, (SELECT count(*) FROM matching) AS work_count,
          count(*) AS dated_count, count(*) FILTER (WHERE length(date) = 10) AS on_day,
          ${jsonRows(["work_id", "date"], `SELECT id AS work_id, date FROM latest ORDER BY date DESC, id LIMIT ${PAGE}`)} AS dated_candidates,
          (SELECT count(*) FROM matching WHERE date IS NULL) AS undated_count,
@@ -69,7 +81,7 @@ const HISTORY = compact(`
            ["purpose", "shared", "work_count", "known_cost_cents", "unknown_costs"],
            `SELECT purpose, shared, count(*) AS work_count, sum(cost_cents) AS known_cost_cents,
                    count(*) - count(cost_cents) AS unknown_costs
-              FROM matching WHERE ?2 IS NULL GROUP BY purpose, shared ORDER BY purpose, shared`,
+              FROM matching WHERE ?3 IS NULL GROUP BY purpose, shared ORDER BY purpose, shared`,
          )} AS totals,
          ${jsonRows(
            [
@@ -82,6 +94,8 @@ const HISTORY = compact(`
              "vendor",
              "cost_cents",
              "shared",
+             "odometer_miles",
+             "mileage_issue",
              "services",
              "documents",
            ],
@@ -109,18 +123,31 @@ const HISTORY = compact(`
 const historyRows = (json: string) =>
   rowsIn<JsonObject>(json).map((row) => formatRow({ ...row, shared: Boolean(row.shared) }));
 
-const history = Effect.fnUntraced(function* (vehicle: string, service?: string, offset = 0) {
+const history = Effect.fnUntraced(function* (
+  vehicle: string,
+  service?: string,
+  offset = 0,
+  sinceWork?: string,
+) {
   const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql.unsafe<{
-    work_count: number;
-    dated_count: number;
-    on_day: number;
-    dated_candidates: string;
-    undated_count: number;
-    undated_work_ids: string;
-    totals: string;
-    work: string;
-  }>(HISTORY, [vehicle, service ?? null, offset]);
+  const [row] = yield* sql.unsafe<
+    MileageRow & {
+      work_count: number;
+      dated_count: number;
+      on_day: number;
+      dated_candidates: string;
+      undated_count: number;
+      undated_work_ids: string;
+      totals: string;
+      work: string;
+    }
+  >(HISTORY, [vehicle, sinceWork ?? null, service ?? null, offset]);
+  const mileage = mileageFrom(row);
+  if (sinceWork !== undefined && !mileage.baseline) {
+    return yield* new ToolError({
+      message: `No Work with id "${sinceWork}" belongs to this vehicle. Use a since_work id from its unfiltered history.`,
+    });
+  }
   const { work_count, dated_count, on_day, undated_count } = row;
   const more = offset + PAGE < work_count;
   const notes = [];
@@ -140,6 +167,7 @@ const history = Effect.fnUntraced(function* (vehicle: string, service?: string, 
   }
   if (more) notes.push("For more Work, repeat with offset set to next_offset.");
   return {
+    mileage,
     work_count,
     offset,
     page_size: PAGE,
@@ -185,6 +213,8 @@ Reference keeps vehicle_specs separate from installed parts. Report disagreement
 
 History shows ${PAGE} pieces of Work per page, newest dates first, undated last. last_work checks all matches. If ambiguous, qualify the answer: same-day ties, overlapping Partial dates or undated Work prevent a definite sequence. Use get_record by Work id for details. Unfiltered totals cover the full history by purpose. Shared Costs are whole, not split. Across vehicles count each Work id once.
 
+Reference and history show mileage.last across all Work. Report distance_miles only through its date. Check excluded readings with get_record. For distance today, ask for the dashboard reading only if needed. Subtract a sound baseline in conversation. Flag a reading below recorded mileage or unresolved conflicts instead of guessing. Never save the dashboard number or extrapolate.
+
 The documents section lists each file once with its links to the Item and its Work. An attachment alone does not prove purchase. Use get_document_link with the Document id to open it, or get_record for a full record.`,
   input: Schema.Struct({
     vehicle: Schema.String.annotate({ description: "The vehicle's Item id, not its name." }),
@@ -205,29 +235,39 @@ The documents section lists each file once with its links to the Item and its Wo
           "History only. Starts at 0. For the next page, pass next_offset with the same filters.",
       }).check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
     ),
+    since_work: optional(
+      Schema.String.annotate({
+        description:
+          "History only. Give this vehicle's Work id, such as a tire installation, for distance since that visit. Independent of service and offset.",
+      }),
+    ),
   }),
   annotations: { readOnlyHint: true },
-  run: ({ vehicle, section = "reference", service, offset }) =>
+  run: ({ vehicle, section = "reference", service, offset, since_work }) =>
     Effect.gen(function* () {
-      if (section !== "history" && (service !== undefined || offset !== undefined)) {
+      if (
+        section !== "history" &&
+        (service !== undefined || offset !== undefined || since_work !== undefined)
+      ) {
         return yield* new ToolError({
-          message: "Use service and offset only with section: history.",
+          message: "Use service, offset and since_work only with section: history.",
         });
       }
       const { data, ...item } = yield* vehicleWith(vehicle);
-      if (section === "history") return { ...item, ...(yield* history(item.id, service, offset)) };
+      if (section === "history")
+        return { ...item, ...(yield* history(item.id, service, offset, since_work)) };
       const sql = yield* SqlClient.SqlClient;
       if (section === "documents") {
         const documents = yield* sql.unsafe<object>(DOCUMENTS, [item.id, item.name]);
         return cutLists({ ...item, documents: documents.map((row) => cutLists(formatRow(row))) });
       }
 
-      const owners = yield* sql<{ id: string; name: string }>`
-        SELECT id, name FROM family_members
-         WHERE id IN (SELECT family_member_id FROM item_owners WHERE item_id = ${item.id})
-         ORDER BY name, id LIMIT ${MOST_ENTRIES + 1}`;
+      const [reference] = yield* sql.unsafe<MileageRow & { owners: string }>(REFERENCE, [
+        item.id,
+        null,
+      ]);
       const page = cutLists({
-        owners,
+        owners: rowsIn(reference.owners),
         vehicle_specs: entries(data.vehicle_specs),
         parts: entries(data.parts),
       });
@@ -242,6 +282,7 @@ The documents section lists each file once with its links to the Item and its Wo
       return {
         ...item,
         ...page,
+        mileage: mileageFrom(reference),
         brand: scalar(data.brand),
         model: scalar(data.model),
         year: scalar(data.year),
