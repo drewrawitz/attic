@@ -120,19 +120,25 @@ test.provider(
   { timeout: 30_000 },
 );
 
+const migrationHistory = () => {
+  let sql = "CREATE TABLE __alchemy_migrations (id INTEGER PRIMARY KEY, name TEXT, hash TEXT);\n";
+  return readdirSync("migrations")
+    .filter((name) => name.endsWith(".sql"))
+    .sort()
+    .map((name) => {
+      const migration = readFileSync(join("migrations", name), "utf8");
+      const hash = createHash("sha256").update(migration).digest("hex");
+      sql += `${migration}\nINSERT INTO __alchemy_migrations (name, hash) VALUES ('${name}', '${hash}');\n`;
+      return { name, hash, sql };
+    });
+};
+
 test(
   "older backups reach today's schema only along the stage's own migration history",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const token = yield* Effect.promise(() => tokenFor(url!, ALLOWED_ACCOUNT));
-    const migrations = readdirSync("migrations")
-      .filter((name) => name.endsWith(".sql"))
-      .sort();
-    let sql = "CREATE TABLE __alchemy_migrations (id INTEGER PRIMARY KEY, name TEXT, hash TEXT);\n";
-    for (const [i, name] of migrations.entries()) {
-      const migration = readFileSync(join("migrations", name), "utf8");
-      const hash = createHash("sha256").update(migration).digest("hex");
-      sql += `${migration}\nINSERT INTO __alchemy_migrations (name, hash) VALUES ('${name}', '${hash}');\n`;
+    for (const [i, { name, hash, sql }] of migrationHistory().entries()) {
       if (name === "0005_dishes.sql") {
         const interest = yield* Effect.promise(() =>
           backup(
@@ -165,6 +171,98 @@ test(
       ]);
       yield* onDatabase("DELETE FROM properties WHERE id = 'old'");
     }
+  }),
+  { timeout: 30_000 },
+);
+
+test(
+  "a priced meal survives restore and undo of an old Order correction without bringing back prices",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const token = yield* Effect.promise(() => tokenFor(url!, ALLOWED_ACCOUNT));
+    const { sql } = migrationHistory().find(({ name }) => name === "0011_save_retries.sql")!;
+    const old = yield* Effect.promise(() =>
+      backup(
+        `${sql}
+        INSERT INTO restaurants (id, name, address) VALUES ('r', 'Cafe', 'Main');
+        INSERT INTO family_members (id, name) VALUES ('m', 'Sam');
+        INSERT INTO dishes (id, restaurant_id, name, description, price_cents)
+          VALUES ('d', 'r', 'Soup', 'With sourdough', 950);
+        INSERT INTO visits (id, restaurant_id, date) VALUES ('v', 'r', '2025-03-14');
+        INSERT INTO orders (id, visit_id, dish_id, name, description, price_cents)
+          VALUES ('o', 'v', 'd', 'Daily soup', 'With crackers', 825);
+        INSERT INTO order_members (order_id, family_member_id) VALUES ('o', 'm');
+        INSERT INTO reviews (id, order_id, family_member_id, rating, observations, repeat)
+          VALUES ('review', 'o', 'm', 4.2, 'Lots of dill', 'yes');
+        INSERT INTO changes (id, tool) VALUES ('correction', 'log_visit');
+        INSERT INTO change_records (change_id, entity_type, entity_id, before, after)
+          SELECT 'correction', 'order', 'o',
+                 json_set(snapshot, '$.description', 'With toast', '$.price_cents', 800), snapshot
+            FROM (SELECT json_object('id', id, 'visit_id', visit_id, 'dish_id', dish_id,
+                         'name', name, 'description', description, 'price_cents', price_cents,
+                         'modifications', modifications, 'data', json(data), 'created_at', created_at,
+                         'updated_at', updated_at, 'ordered_by', json_array('m'), 'tasted_by', json_array()) AS snapshot
+                    FROM orders WHERE id = 'o');`,
+        [],
+      ),
+    );
+    yield* restore(old.path);
+    yield* Effect.promise(async () => {
+      const call = async (tool: string, input: unknown) => {
+        const { result } = await callOnWorker(url!, token, tool, input);
+        const text = result!.content[0].text;
+        expect(result!.isError, text).not.toBe(true);
+        return JSON.parse(text);
+      };
+      const checkMeal = async (description: string) => {
+        const dishes = await call("query", { sql: "SELECT * FROM dishes" });
+        expect(dishes.rows).toMatchObject([
+          { id: "d", name: "Soup", description: "With sourdough" },
+        ]);
+        expect(dishes.rows).not.toHaveProperty("0.price_cents");
+        const orders = await call("query", { sql: "SELECT * FROM orders" });
+        expect(orders.rows).toMatchObject([{ id: "o", description }]);
+        expect(orders.rows).not.toHaveProperty("0.price_cents");
+        const visit = await call("get_record", { type: "visit", id: "v" });
+        expect(visit).toMatchObject({
+          date: "2025-03-14",
+          restaurant_id: "r",
+          orders: [
+            {
+              id: "o",
+              dish_id: "d",
+              dish: "Soup",
+              name: "Daily soup",
+              description,
+              ordered_by: [{ id: "m", name: "Sam" }],
+              reviews: [
+                { family_member_id: "m", rating: 4.2, observations: "Lots of dill", repeat: "yes" },
+              ],
+            },
+          ],
+        });
+        expect(visit).not.toHaveProperty("orders.0.price");
+      };
+      await checkMeal("With crackers");
+      expect(await call("undo", { change_id: "correction" })).toMatchObject({
+        restored: [{ type: "order", id: "o" }],
+      });
+      await checkMeal("With toast");
+    }).pipe(
+      Effect.ensuring(
+        Effect.orDie(
+          onDatabase(
+            "DELETE FROM changes WHERE id = 'correction' OR undoes = 'correction'",
+            "DELETE FROM reviews WHERE id = 'review'",
+            "DELETE FROM orders WHERE id = 'o'",
+            "DELETE FROM visits WHERE id = 'v'",
+            "DELETE FROM dishes WHERE id = 'd'",
+            "DELETE FROM restaurants WHERE id = 'r'",
+            "DELETE FROM family_members WHERE id = 'm'",
+          ),
+        ),
+      ),
+    );
   }),
   { timeout: 30_000 },
 );
