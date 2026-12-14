@@ -32,11 +32,24 @@ Attic has no app. Your own AI clients connect to a remote MCP server on Cloudfla
 
 ## Retrying a save
 
-Every `save_*` tool, `add_note`, `log_work` and `log_visit` takes an optional `idempotency_key`. Have the client generate a fresh key before the first attempt, for example with `crypto.randomUUID()`. Send one key for the whole call, even for a list. Use up to 128 characters and keep personal details out of it. Without a key, repeating the call can save twice.
+Every `save_*` tool, `add_note`, `log_work` and `log_dining_visit` takes an optional `idempotency_key`. Have the client generate a fresh key before the first attempt, for example with `crypto.randomUUID()`. Send one key for the whole call, even for a list. Use up to 128 characters and keep personal details out of it. Without a key, repeating the call can save twice.
 
 If the reply gets lost, retry the same tool with the same key and input. A reply with `replayed: true` gives the original Change and record ids, even if someone has since edited or undone that Change. Use `get_record` for current details, the Project for a Quote, or `get_schema` for a Category. A different tool or input with a used key is refused. Give a second meal its own key even if the order was identical.
 
 If another Change lands while Attic plans your save, Attic can refuse the save even when the Change affects an unrelated record. This applies with or without a key. Check the latest records before trying again. If you still need the same save, reuse its original input and key.
+
+### Refresh clients after migration 0013
+
+Reconnect or refresh the client's MCP tool list (`tools/list`), call `get_schema` again and update saved instructions and SQL using [the table renames](migrations/0013_qualified_names.sql). The old names have no aliases. For an outstanding keyed save, send the **same key and input** to the replacement tool, even if the Change has since been undone. Without a key, check the records before repeating a save.
+
+| Previous tool   | Call now                |
+| --------------- | ----------------------- |
+| `log_visit`     | `log_dining_visit`      |
+| `save_project`  | `save_property_project` |
+| `save_quote`    | `save_project_quote`    |
+| `save_category` | `save_item_category`    |
+
+Old Changes still show the original tool names. Record types such as `visit` and `order` stay the same, as do `log_work` and the `work` table.
 
 ## Development
 

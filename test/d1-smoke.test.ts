@@ -166,28 +166,30 @@ test.provider("a Project that still has Quotes refuses deletion", (stack) =>
         yield* db.batch([
           db.prepare(`INSERT INTO properties (id, name) VALUES ('home', 'Maple Street house')`),
           db.prepare(
-            `INSERT INTO projects (id, property_id, title) VALUES ('lighting', 'home', 'Outdoor lighting')`,
+            `INSERT INTO property_projects (id, property_id, title) VALUES ('lighting', 'home', 'Outdoor lighting')`,
           ),
           db.prepare(
-            `INSERT INTO projects (id, property_id, title) VALUES ('lighting-2', 'home', 'Outdoor lighting, second try')`,
+            `INSERT INTO property_projects (id, property_id, title) VALUES ('lighting-2', 'home', 'Outdoor lighting, second try')`,
           ),
           db.prepare(`INSERT INTO vendors (id, name) VALUES ('bright', 'Bright Electric')`),
           db.prepare(
-            `INSERT INTO quotes (id, project_id, vendor_id, amount_cents) VALUES ('q1', 'lighting', 'bright', 120000)`,
+            `INSERT INTO project_quotes (id, project_id, vendor_id, amount_cents) VALUES ('q1', 'lighting', 'bright', 120000)`,
           ),
         ]);
         const refused = yield* refusal(
-          db.prepare(`DELETE FROM projects WHERE id = 'lighting'`).run(),
+          db.prepare(`DELETE FROM property_projects WHERE id = 'lighting'`).run(),
         );
         // Moving the Quote to another Project is what lets the delete through.
         yield* db
-          .prepare(`UPDATE quotes SET project_id = 'lighting-2' WHERE project_id = 'lighting'`)
+          .prepare(
+            `UPDATE project_quotes SET project_id = 'lighting-2' WHERE project_id = 'lighting'`,
+          )
           .run();
-        yield* db.prepare(`DELETE FROM projects WHERE id = 'lighting'`).run();
+        yield* db.prepare(`DELETE FROM property_projects WHERE id = 'lighting'`).run();
         return {
           refused,
-          projects: yield* rows(db, `SELECT id FROM projects ORDER BY id`),
-          quotes: yield* rows(db, `SELECT id, project_id FROM quotes`),
+          projects: yield* rows(db, `SELECT id FROM property_projects ORDER BY id`),
+          quotes: yield* rows(db, `SELECT id, project_id FROM project_quotes`),
         };
       }),
     );

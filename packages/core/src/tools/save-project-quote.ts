@@ -21,7 +21,7 @@ import { Ids } from "../write.ts";
 const NO_PROJECT_OR_VENDOR =
   "Give a Project and a Vendor to save a Quote, or the id of the Quote to update.";
 
-const DESCRIPTION = `Creates or updates a Quote: what one Vendor said a Project would cost. A Quote is always on a Project, so save the Project first with save_project, and give its id here.
+const DESCRIPTION = `Creates or updates a Quote: what one Vendor said a Project would cost. A Quote is always on a Project, so save the Project first with save_property_project, and give its id here.
 
 A Project has one Quote from each Vendor. So without an id, the Project and the Vendor say which Quote it is: if the Project already has a Quote from that Vendor it is updated, and otherwise a new one is created. That is how a revised Quote takes the place of the old one, and a field the save leaves out stays as it was. With an id, the Quote with that id is updated, and a \`project\` or a \`vendor\` given with it is its new Project or its new Vendor. So to put right a Quote that was saved under the wrong Vendor, give its id and the right one. A field that is left out, or sent as null, stays as it is. To empty a field, name it in \`clear\`.
 
@@ -31,7 +31,7 @@ A Project has one Quote from each Vendor. So without an id, the Project and the 
 
 \`data\` is a merge patch, so a save adds to what is there. What the amount covers goes in \`data.includes\`.
 
-A Quote takes no Note. A Note about one goes on its Project, with add_note or with the \`note\` of save_project.
+A Quote takes no Note. A Note about one goes on its Project, with add_note or with the \`note\` of save_property_project.
 
 get_record takes no Quote, because a Quote comes back with its Project. So what comes back here is the id of the Change that recorded the save, the Quote and any Vendor made on first use, and as \`project\` the Quote's Project as get_record returns it, with every Quote it has. A Quote has no name of its own. A reply names it by its Vendor and its Project, as in "Brightside Electric for Outdoor lighting".`;
 
@@ -52,8 +52,8 @@ const quoteNow = Effect.fnUntraced(function* (id: string) {
   const [quote] = yield* sql<Existing>`
     SELECT quote.id, quote.project_id, project.title AS project_title,
            quote.vendor_id, vendor.name AS vendor_name
-      FROM quotes AS quote
-      JOIN projects AS project ON project.id = quote.project_id
+      FROM project_quotes AS quote
+      JOIN property_projects AS project ON project.id = quote.project_id
       JOIN vendors AS vendor ON vendor.id = quote.vendor_id
      WHERE quote.id = ${id}`;
   return quote === undefined ? yield* noRecord("quote", id) : quote;
@@ -63,12 +63,12 @@ const quoteNow = Effect.fnUntraced(function* (id: string) {
 const quoteFrom = Effect.fnUntraced(function* (projectId: string, vendorId: string) {
   const sql = yield* SqlClient.SqlClient;
   const [quote] = yield* sql<{ id: string }>`
-    SELECT id FROM quotes WHERE project_id = ${projectId} AND vendor_id = ${vendorId}`;
+    SELECT id FROM project_quotes WHERE project_id = ${projectId} AND vendor_id = ${vendorId}`;
   return quote;
 });
 
-export const saveQuote = defineSave({
-  name: "save_quote",
+export const saveProjectQuote = defineSave({
+  name: "save_project_quote",
   description: DESCRIPTION,
   input: Schema.Struct({
     id: optional(

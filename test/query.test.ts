@@ -280,7 +280,7 @@ test(
       await query(`
         SELECT json_extract(i.data, '$.parts."water-filter".part_number') AS part_number,
                (SELECT v.name FROM work w
-                  JOIN schedules s ON s.id = w.schedule_id
+                  JOIN maintenance_schedules s ON s.id = w.schedule_id
                   JOIN vendors v ON v.id = w.vendor_id
                  WHERE s.item_id = i.id ORDER BY w.date DESC LIMIT 1) AS bought_last_from
           FROM items i WHERE i.name = 'Fridge'`),
@@ -379,8 +379,8 @@ test(
     expect(
       await query(`
         SELECT v.name AS vendor, q.amount_cents, q.quoted_on
-          FROM quotes q
-          JOIN projects p ON p.id = q.project_id
+          FROM project_quotes q
+          JOIN property_projects p ON p.id = q.project_id
           JOIN vendors v ON v.id = q.vendor_id
          WHERE p.title = 'Outdoor lighting' ORDER BY q.quoted_on`),
     ).toEqual({
@@ -397,7 +397,9 @@ test(
   "what maintenance is coming up, and what was already due on 2026-10-10",
   asking(async (query) => {
     expect(
-      await query(`SELECT title, next_due_on FROM schedules WHERE active = 1 ORDER BY next_due_on`),
+      await query(
+        `SELECT title, next_due_on FROM maintenance_schedules WHERE active = 1 ORDER BY next_due_on`,
+      ),
     ).toEqual({
       rows: [
         { title: "Service the furnace", next_due_on: "2026-09-08" },
@@ -406,7 +408,9 @@ test(
     });
 
     expect(
-      await query(`SELECT title FROM schedules WHERE active = 1 AND next_due_on <= '2026-10-10'`),
+      await query(
+        `SELECT title FROM maintenance_schedules WHERE active = 1 AND next_due_on <= '2026-10-10'`,
+      ),
     ).toEqual({ rows: [{ title: "Service the furnace" }] });
   }),
 );

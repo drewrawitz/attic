@@ -2,15 +2,15 @@ import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { Tool } from "../../src/tool.ts";
 import { getSchema } from "../../src/tools/get-schema.ts";
-import { logVisit } from "../../src/tools/log-visit.ts";
+import { logDiningVisit } from "../../src/tools/log-dining-visit.ts";
 import { logWork } from "../../src/tools/log-work.ts";
-import { saveCategory } from "../../src/tools/save-category.ts";
+import { saveItemCategory } from "../../src/tools/save-item-category.ts";
 import { saveDish } from "../../src/tools/save-dish.ts";
 import { saveFamilyMember } from "../../src/tools/save-family-member.ts";
 import { saveItem } from "../../src/tools/save-item.ts";
-import { saveProject } from "../../src/tools/save-project.ts";
+import { savePropertyProject } from "../../src/tools/save-property-project.ts";
 import { saveProperty } from "../../src/tools/save-property.ts";
-import { saveQuote } from "../../src/tools/save-quote.ts";
+import { saveProjectQuote } from "../../src/tools/save-project-quote.ts";
 import { saveRestaurant } from "../../src/tools/save-restaurant.ts";
 import { saveSpace } from "../../src/tools/save-space.ts";
 import { saveVendor } from "../../src/tools/save-vendor.ts";
@@ -22,15 +22,15 @@ const SAVES: ReadonlyArray<readonly [tool: Tool, kind: string]> = [
   [saveProperty, "property"],
   [saveSpace, "space"],
   [saveVendor, "vendor"],
-  [saveCategory, "category"],
+  [saveItemCategory, "category"],
   [saveItem, "item"],
   [logWork, "work"],
-  [saveProject, "project"],
-  [saveQuote, "quote"],
+  [savePropertyProject, "project"],
+  [saveProjectQuote, "quote"],
   [saveRestaurant, "restaurant"],
   [saveFamilyMember, "family_member"],
   [saveDish, "dish"],
-  [logVisit, "visit"],
+  [logDiningVisit, "visit"],
 ];
 
 // What a client reads about a tool's `data` field.

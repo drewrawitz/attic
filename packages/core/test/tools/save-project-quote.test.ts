@@ -2,16 +2,16 @@ import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { getRecord } from "../../src/tools/get-record.ts";
-import { saveProject } from "../../src/tools/save-project.ts";
+import { savePropertyProject } from "../../src/tools/save-property-project.ts";
 import { saveProperty } from "../../src/tools/save-property.ts";
-import { saveQuote } from "../../src/tools/save-quote.ts";
+import { saveProjectQuote } from "../../src/tools/save-project-quote.ts";
 import { search } from "../../src/tools/search.ts";
 import { answer, call, callAsClient, todayIs } from "../call.ts";
 import { loadHousehold } from "../household.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
 // A Quote saved the way a client saves one: checked against the tool's input first.
-const saving = (input: unknown) => callAsClient(saveQuote, input).pipe(Effect.map(answer));
+const saving = (input: unknown) => callAsClient(saveProjectQuote, input).pipe(Effect.map(answer));
 
 const getting = (type: string, id: string) =>
   call(getRecord, { type, id }).pipe(Effect.map(answer));
@@ -26,7 +26,7 @@ const GLOW = "seed-quote-glow";
 const counting = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const [counted] = yield* sql`
-    SELECT (SELECT count(*) FROM quotes) AS quotes,
+    SELECT (SELECT count(*) FROM project_quotes) AS quotes,
            (SELECT count(*) FROM vendors) AS vendors,
            (SELECT count(*) FROM changes) AS changes`;
   return counted;
@@ -58,7 +58,7 @@ it.effect("a Quote saved for a new Vendor creates the Vendor in the same Change"
     });
     // An amount is in dollars at the tool, and integer cents in the database.
     expect(
-      yield* sql`SELECT project_id, vendor_id, amount_cents FROM quotes WHERE id = 'id-0002'`,
+      yield* sql`SELECT project_id, vendor_id, amount_cents FROM project_quotes WHERE id = 'id-0002'`,
     ).toEqual([{ project_id: LIGHTING, vendor_id: "id-0001", amount_cents: 398050 }]);
 
     // get_record takes no Quote: a Quote comes back with its Project. So the reply has the
@@ -89,7 +89,7 @@ it.effect("a Quote saved for a new Vendor creates the Vendor in the same Change"
       quotes: [
         { id: "id-0002", project: "Outdoor lighting", project_id: LIGHTING, amount: 3980.5 },
       ],
-      changes: [{ id: "id-0003", tool: "save_quote", before: null }],
+      changes: [{ id: "id-0003", tool: "save_project_quote", before: null }],
     });
     expect(
       yield* sql`SELECT entity_type, entity_id FROM change_records ORDER BY entity_type`,
@@ -121,10 +121,9 @@ it.effect("an amount below zero, or with three decimal places, is a validation e
     yield* saving(quote);
     yield* saving({ project: LIGHTING, vendor: "Neighbor Ned", amount: 0 });
     const sql = yield* SqlClient.SqlClient;
-    expect(yield* sql`SELECT amount_cents FROM quotes WHERE id LIKE 'id-%' ORDER BY id`).toEqual([
-      { amount_cents: null },
-      { amount_cents: 0 },
-    ]);
+    expect(
+      yield* sql`SELECT amount_cents FROM project_quotes WHERE id LIKE 'id-%' ORDER BY id`,
+    ).toEqual([{ amount_cents: null }, { amount_cents: 0 }]);
   }).pipe(Effect.provide(TestDatabase)),
 );
 
@@ -290,7 +289,7 @@ it.effect("with an id, a Project given is the Quote's new Project, and both show
     yield* loadHousehold;
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
-      INSERT INTO projects (id, property_id, title)
+      INSERT INTO property_projects (id, property_id, title)
       VALUES ('project-patio', 'seed-property-maple', 'Patio lighting')`;
 
     // The Quote was saved on the wrong Project. The reply has the Project it is on now.
@@ -341,7 +340,7 @@ it.effect("a Project lists the Changes that touched only one of its Quotes", () 
     };
     const revised = {
       id: "id-0001",
-      tool: "save_quote",
+      tool: "save_project_quote",
       created_at: expect.any(String),
       undoes: null,
       quote_id: BRIGHTSIDE,
@@ -357,15 +356,20 @@ it.effect("a Project lists the Changes that touched only one of its Quotes", () 
     // A new Quote is listed the same way. The Vendor it made is not the Project's to list.
     yield* saving({ project: LIGHTING, vendor: "Lumen Yard", amount: 3980 });
     // A Change of the Project's own has no Quote to name.
-    yield* sql`INSERT INTO changes (id, tool, created_at) VALUES ('id-9999', 'save_project', '2999-01-01T00:00:00.000Z')`;
+    yield* sql`INSERT INTO changes (id, tool, created_at) VALUES ('id-9999', 'save_property_project', '2999-01-01T00:00:00.000Z')`;
     yield* sql`
       INSERT INTO change_records (change_id, entity_type, entity_id, after)
       VALUES ('id-9999', 'project', ${LIGHTING}, '{"title":"Outdoor lighting"}')`;
     expect((yield* getting("project", LIGHTING)).changes).toMatchObject([
-      { id: "id-9999", tool: "save_project", quote_id: null, after: { title: "Outdoor lighting" } },
+      {
+        id: "id-9999",
+        tool: "save_property_project",
+        quote_id: null,
+        after: { title: "Outdoor lighting" },
+      },
       {
         id: "id-0004",
-        tool: "save_quote",
+        tool: "save_project_quote",
         quote_id: "id-0003",
         before: null,
         after: { amount: 3980 },
@@ -375,7 +379,7 @@ it.effect("a Project lists the Changes that touched only one of its Quotes", () 
 
     // A Quote that goes to another Project shows on the one it left and the one it joined.
     yield* sql`
-      INSERT INTO projects (id, property_id, title)
+      INSERT INTO property_projects (id, property_id, title)
       VALUES ('project-patio', 'seed-property-maple', 'Patio lighting')`;
     yield* saving({ id: GLOW, project: "project-patio" });
     const moved = {
@@ -398,8 +402,8 @@ it.effect("a Project lists the Changes that touched only one of its Quotes", () 
     yield* sql`
       INSERT INTO change_records (change_id, entity_type, entity_id, before)
       SELECT 'id-0006', 'quote', id, json_object('id', id, 'project_id', project_id)
-        FROM quotes WHERE id = ${BRIGHTSIDE}`;
-    yield* sql`DELETE FROM quotes WHERE id = ${BRIGHTSIDE}`;
+        FROM project_quotes WHERE id = ${BRIGHTSIDE}`;
+    yield* sql`DELETE FROM project_quotes WHERE id = ${BRIGHTSIDE}`;
     expect((yield* getting("project", LIGHTING)).changes).toMatchObject([
       { id: "id-0006", tool: "delete_record", quote_id: BRIGHTSIDE, after: null },
       moved,
@@ -416,7 +420,7 @@ it.effect("who quoted the outdoor lighting, and for how much, is answered", () =
   Effect.gen(function* () {
     yield* todayIs("2026-10-11");
     yield* call(saveProperty, { name: "Maple Street house", start_on: "2022-05-20" });
-    const project = yield* callAsClient(saveProject, {
+    const project = yield* callAsClient(savePropertyProject, {
       title: "Outdoor lighting",
       start_on: "2026-04",
       spaces: ["Exterior"],

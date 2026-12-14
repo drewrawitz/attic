@@ -5,61 +5,23 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { unzipSync, zipSync } from "fflate";
-import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DB, FILES } from "../alchemy.run.ts";
-import { takeBackup } from "../backup/backup.ts";
 import { createFile } from "../backup/restore-file.ts";
-import { restoreStack } from "../backup/restore.run.ts";
 import { insertStatements } from "../household/records.ts";
 import { householdStack } from "../household/stack.ts";
 import { onDatabase } from "./support/database.ts";
-import { startFakeCloudflare } from "./support/fake-cloudflare.ts";
-import { afterAll, deploy, deployWith, stack, test } from "./support/harness.ts";
+import { deploy, deployWith, stack, test } from "./support/harness.ts";
 import { callOnWorker } from "./support/mcp-client.ts";
+import { backup, client, folder, migrationHistory, restore } from "./support/restore.ts";
 import { ALLOWED_ACCOUNT, tokenFor } from "./support/sign-in.ts";
 
 // The normal test stage survives between runs and may already have records.
 vi.hoisted(() => vi.stubEnv("ALCHEMY_TEST_STAGE", `restore_${Date.now()}`));
-const folder = mkdtempSync(join(tmpdir(), "attic-restore-"));
-afterAll(
-  Effect.sync(() => {
-    vi.unstubAllEnvs();
-    rmSync(folder, { recursive: true, force: true });
-  }),
-);
 
 const receipt = new TextEncoder().encode("Pipewise invoice 1187");
-const backup = async (
-  sql: string,
-  files = [
-    { key: "seed/faucet-receipt.pdf", type: "application/pdf", body: receipt },
-    { key: "kept-for-undo", body: new Uint8Array([0, 1, 255]) },
-  ],
-) => {
-  const token = "test-backup-token";
-  const cloudflare = await startFakeCloudflare(token);
-  try {
-    cloudflare.exportsWill({ sql });
-    cloudflare.bucketWill({ files });
-    return await takeBackup({
-      apiUrl: cloudflare.apiUrl,
-      token,
-      accountId: "test-account",
-      databaseId: "source",
-      bucket: "files",
-      folder,
-      takenAt: new Date(),
-      exportWaitMs: 1,
-    });
-  } finally {
-    await cloudflare.close();
-  }
-};
 
-const restore = (path: string) => deploy(restoreStack(path), { force: true });
 const refusal = (path: string) =>
   restore(path).pipe(
     Effect.as("it went through"),
@@ -120,19 +82,6 @@ test.provider(
   { timeout: 30_000 },
 );
 
-const migrationHistory = () => {
-  let sql = "CREATE TABLE __alchemy_migrations (id INTEGER PRIMARY KEY, name TEXT, hash TEXT);\n";
-  return readdirSync("migrations")
-    .filter((name) => name.endsWith(".sql"))
-    .sort()
-    .map((name) => {
-      const migration = readFileSync(join("migrations", name), "utf8");
-      const hash = createHash("sha256").update(migration).digest("hex");
-      sql += `${migration}\nINSERT INTO __alchemy_migrations (name, hash) VALUES ('${name}', '${hash}');\n`;
-      return { name, hash, sql };
-    });
-};
-
 test(
   "older backups reach today's schema only along the stage's own migration history",
   Effect.gen(function* () {
@@ -163,7 +112,7 @@ test(
       yield* restore(old.path);
       const { result } = yield* Effect.promise(() =>
         callOnWorker(url!, token, "query", {
-          sql: "SELECT name, (SELECT count(*) FROM reviews) AS reviews FROM properties",
+          sql: "SELECT name, (SELECT count(*) FROM dining_reviews) AS reviews FROM properties",
         }),
       );
       expect(JSON.parse(result!.content[0].text).rows).toEqual([
@@ -208,19 +157,14 @@ test(
     );
     yield* restore(old.path);
     yield* Effect.promise(async () => {
-      const call = async (tool: string, input: unknown) => {
-        const { result } = await callOnWorker(url!, token, tool, input);
-        const text = result!.content[0].text;
-        expect(result!.isError, text).not.toBe(true);
-        return JSON.parse(text);
-      };
+      const call = client(url!, token);
       const checkMeal = async (description: string) => {
         const dishes = await call("query", { sql: "SELECT * FROM dishes" });
         expect(dishes.rows).toMatchObject([
           { id: "d", name: "Soup", description: "With sourdough" },
         ]);
         expect(dishes.rows).not.toHaveProperty("0.price_cents");
-        const orders = await call("query", { sql: "SELECT * FROM orders" });
+        const orders = await call("query", { sql: "SELECT * FROM dining_orders" });
         expect(orders.rows).toMatchObject([{ id: "o", description }]);
         expect(orders.rows).not.toHaveProperty("0.price_cents");
         const visit = await call("get_record", { type: "visit", id: "v" });
@@ -253,9 +197,9 @@ test(
         Effect.orDie(
           onDatabase(
             "DELETE FROM changes WHERE id = 'correction' OR undoes = 'correction'",
-            "DELETE FROM reviews WHERE id = 'review'",
-            "DELETE FROM orders WHERE id = 'o'",
-            "DELETE FROM visits WHERE id = 'v'",
+            "DELETE FROM dining_reviews WHERE id = 'review'",
+            "DELETE FROM dining_orders WHERE id = 'o'",
+            "DELETE FROM dining_visits WHERE id = 'v'",
             "DELETE FROM dishes WHERE id = 'd'",
             "DELETE FROM restaurants WHERE id = 'r'",
             "DELETE FROM family_members WHERE id = 'm'",
@@ -295,7 +239,12 @@ test.provider(
           return yield* Export({});
         }),
       );
-      const { path, manifest } = yield* Effect.promise(() => backup(sql));
+      const { path, manifest } = yield* Effect.promise(() =>
+        backup(sql, [
+          { key: "seed/faucet-receipt.pdf", type: "application/pdf", body: receipt },
+          { key: "kept-for-undo", body: new Uint8Array([0, 1, 255]) },
+        ]),
+      );
       const corrupt = join(folder, "bad.zip");
       const entries = unzipSync(readFileSync(path));
       // A bit flip in either entry still leaves valid SQL, JSON, byte sizes and counts.
@@ -349,10 +298,15 @@ test.provider(
       yield* deployWith();
       yield* Effect.promise(async () => {
         const token = await tokenFor(url!, ALLOWED_ACCOUNT);
-        const { result } = await callOnWorker(url!, token, "get_document_link", {
-          id: "seed-doc-faucet-receipt",
+        const call = client(url!, token);
+        expect(manifest.database.rows.property_projects).toBe(1);
+        expect(
+          await call("get_record", { type: "project", id: "seed-project-outdoor-lighting" }),
+        ).toMatchObject({
+          spaces: [{ id: "seed-space-exterior" }],
+          quotes: [{ id: "seed-quote-glow" }, { id: "seed-quote-brightside" }],
         });
-        const { link } = JSON.parse(result!.content[0].text);
+        const { link } = await call("get_document_link", { id: "seed-doc-faucet-receipt" });
         const file = await fetch(link);
         expect(file.status).toBe(200);
         expect(file.headers.get("content-type")).toBe("application/pdf");

@@ -12,7 +12,7 @@ import { checkList, TestDatabase } from "./TestDatabase.ts";
 it.effect("each list of statuses is the CHECK list of its table, in its order", () =>
   Effect.gen(function* () {
     expect(ITEM_STATUSES).toEqual(yield* checkList("items", "status"));
-    expect(PROJECT_STATUSES).toEqual(yield* checkList("projects", "status"));
+    expect(PROJECT_STATUSES).toEqual(yield* checkList("property_projects", "status"));
     expect(DOCUMENT_STATUSES).toEqual(yield* checkList("documents", "status"));
   }).pipe(Effect.provide(TestDatabase)),
 );

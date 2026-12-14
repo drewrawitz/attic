@@ -18,9 +18,9 @@ const asClient = asClientWith(
          OR json_extract(coalesce(after, before), '$.notes') ${OURS})`,
     `DELETE FROM documents WHERE title ${OURS}`,
     `DELETE FROM upload_requests WHERE json_extract(request, '$.title') ${OURS}`,
-    `DELETE FROM reviews WHERE family_member_id IN (SELECT id FROM family_members WHERE name ${OURS})`,
-    `DELETE FROM orders WHERE visit_id IN (SELECT id FROM visits WHERE notes ${OURS})`,
-    `DELETE FROM visits WHERE notes ${OURS}`,
+    `DELETE FROM dining_reviews WHERE family_member_id IN (SELECT id FROM family_members WHERE name ${OURS})`,
+    `DELETE FROM dining_orders WHERE visit_id IN (SELECT id FROM dining_visits WHERE notes ${OURS})`,
+    `DELETE FROM dining_visits WHERE notes ${OURS}`,
     `DELETE FROM dishes WHERE name ${OURS}`,
     `DELETE FROM restaurants WHERE name ${OURS}`,
     `DELETE FROM family_members WHERE name ${OURS}`,
@@ -47,7 +47,7 @@ test(
         orders: [{ name: "Testplate Soup" }],
         idempotency_key: "testplate-lunch",
       };
-      const log = call("log_visit", recap);
+      const log = call("log_dining_visit", recap);
       const replies = yield* Effect.all([log, log], { concurrency: 2 });
       const first = replies.find((reply) => !reply.replayed)!;
       expect(first.record).toMatchObject({ orders: [{ name: "Testplate Soup" }] });
@@ -64,7 +64,7 @@ test(
         changes: [{ id: first.change_id }],
         orders: [{ name: "Testplate Soup" }],
       });
-      expect((yield* call("log_visit", { ...recap, kind: "takeout" })).refused).toContain(
+      expect((yield* call("log_dining_visit", { ...recap, kind: "takeout" })).refused).toContain(
         "idempotency_key",
       );
     }),
@@ -289,7 +289,7 @@ test(
       }));
       const recap = { restaurant: north, notes, attendees: ["I", kit], orders };
       const last = (bad: Fields) =>
-        call("log_visit", {
+        call("log_dining_visit", {
           ...recap,
           orders: [...orders.slice(0, -1), { ...orders[49], ...bad }],
         });
@@ -302,7 +302,7 @@ test(
         }),
       ).toEqual({ results: [] });
 
-      const saved = yield* call("log_visit", recap);
+      const saved = yield* call("log_dining_visit", recap);
       expect(saved.created).toHaveLength(102);
       const record = saved.record as Fields;
       const visit = { type: "visit", id: record.id };
@@ -333,13 +333,13 @@ test(
         visit_id: visit.id,
         changes: [{ id: saved.change_id }],
       });
-      const wrongBranch = yield* call("log_visit", {
+      const wrongBranch = yield* call("log_dining_visit", {
         restaurant: south,
         notes,
         orders: [{ name: "Testplate Tea" }, { dish: dish_id }],
       });
       expect(wrongBranch.refused).toMatch(/orders\.1:.*cannot move/);
-      const later = yield* call("log_visit", {
+      const later = yield* call("log_dining_visit", {
         restaurant: { name: " TESTPLATE CAFE ", address: " test block NORTH " },
         date: "2022-01",
         kind: "takeout",
@@ -371,7 +371,7 @@ test(
 
       const menu = { description: "Testplate house special" };
       const selected = { type: "dish", id: links[0].dish_id };
-      const edit = yield* call("log_visit", {
+      const edit = yield* call("log_dining_visit", {
         id: visit.id,
         notes: "Testplate corrected",
         orders: [{ id, name: orders[0].name, menu, ordered_by: [kit, "I"], tasted_by: [] }],
@@ -413,7 +413,10 @@ test(
           data: { dining: false },
         }),
       );
-      yield* call("log_visit", { id: visit.id, orders: [{ dish: dish_id, tasted_by: [taster] }] });
+      yield* call("log_dining_visit", {
+        id: visit.id,
+        orders: [{ dish: dish_id, tasted_by: [taster] }],
+      });
       const history = yield* call("get_dining_history", { family_member: taster });
       expect(history).toMatchObject({
         last_order: { family_member_id: taster, candidates: [] },
@@ -474,7 +477,7 @@ test(
       const recap = dinner(kit);
       const { notes } = recap;
       for (const rating of [0.9, 3.41, 5.1]) {
-        const bad = yield* call("log_visit", {
+        const bad = yield* call("log_dining_visit", {
           ...recap,
           reviews: [
             { family_member: kit, rating: 1 },
@@ -489,7 +492,7 @@ test(
           types: ["restaurant", "visit", "dish", "order", "review"],
         })).results,
       ).toEqual([]);
-      const saved = yield* call("log_visit", recap);
+      const saved = yield* call("log_dining_visit", recap);
       expect(saved.created).toHaveLength(13);
       const record = saved.record as Fields;
       const visit = { type: "visit", id: record.id };
@@ -550,7 +553,7 @@ test(
       expect((yield* call("search", { words: "fridge", types: ["item"] })).results).toMatchObject([
         { id: "seed-item-fridge" },
       ]);
-      const edit = yield* call("log_visit", {
+      const edit = yield* call("log_dining_visit", {
         id: record.id,
         orders: [{ id: order.id, reviews: [{ family_member: user, rating: 1 }] }],
       });
@@ -606,7 +609,7 @@ test(
       );
       const kit = made(yield* call("save_family_member", { name: "Testplate Kit" }));
       const recap = dinner(kit);
-      const saved = yield* call("log_visit", recap);
+      const saved = yield* call("log_dining_visit", recap);
       const { id, restaurant_id } = saved.record as Fields;
       const [fish, pasta, shared] = saved.orders as { id: string; dish_id: string }[];
       const photo = yield* stored(call, aFile(fish.id), {
@@ -617,13 +620,13 @@ test(
       const history = (input: Fields) => call("get_dining_history", input);
       const branch = { restaurant: north };
       const date = "2026-03-20";
-      yield* call("log_visit", {
+      yield* call("log_dining_visit", {
         ...branch,
         date,
         notes: "Testplate Kit's lunch",
         orders: [{ dish: pasta.dish_id, ordered_by: [kit] }],
       });
-      yield* call("log_visit", {
+      yield* call("log_dining_visit", {
         ...branch,
         date: "2025",
         notes: "Testplate takeout",
@@ -634,7 +637,7 @@ test(
         name: "Testplate Trout",
         description: "Grilled",
       });
-      const other = yield* call("log_visit", {
+      const other = yield* call("log_dining_visit", {
         restaurant: south,
         date: "2026-05-01",
         notes: "Testplate South",
@@ -722,7 +725,7 @@ test(
       expect(yield* count).toEqual(before);
 
       const later = { ...branch, date: "2026-04-12", notes: "Testplate dinner again" };
-      yield* call("log_visit", {
+      yield* call("log_dining_visit", {
         ...later,
         orders: [
           {
@@ -735,7 +738,7 @@ test(
           },
         ],
       });
-      yield* call("log_visit", { ...later, notes: "Testplate lunch. Kit wants the pie." });
+      yield* call("log_dining_visit", { ...later, notes: "Testplate lunch. Kit wants the pie." });
       yield* call("delete_record", { type: "visit", id: (other.record as Fields).id });
       expect(yield* history({ restaurant: south })).toMatchObject({
         visits: [],

@@ -109,7 +109,7 @@ it.effect("a column a type follows what it is attached to in points at one type 
 // set's. `undo` does not ask about these, so a row in one would be deleted or emptied with the
 // record it points at, and no Change would say so. No tool writes them yet. A tool that does
 // adds its type to `SHAPES`, which takes its table off this list.
-const NOT_WRITTEN_YET = ["schedules"];
+const NOT_WRITTEN_YET = ["maintenance_schedules"];
 
 it.effect("a table undo does not ask about is one no tool writes yet", () =>
   Effect.gen(function* () {

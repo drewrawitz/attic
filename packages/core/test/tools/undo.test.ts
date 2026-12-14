@@ -5,11 +5,11 @@ import { SHAPES, snapshot, type RecordType } from "../../src/records.ts";
 import { addNote } from "../../src/tools/add-note.ts";
 import { getRecord } from "../../src/tools/get-record.ts";
 import { logWork } from "../../src/tools/log-work.ts";
-import { saveCategory } from "../../src/tools/save-category.ts";
+import { saveItemCategory } from "../../src/tools/save-item-category.ts";
 import { saveItem } from "../../src/tools/save-item.ts";
-import { saveProject } from "../../src/tools/save-project.ts";
+import { savePropertyProject } from "../../src/tools/save-property-project.ts";
 import { saveProperty } from "../../src/tools/save-property.ts";
-import { saveQuote } from "../../src/tools/save-quote.ts";
+import { saveProjectQuote } from "../../src/tools/save-project-quote.ts";
 import { saveSpace } from "../../src/tools/save-space.ts";
 import { saveVendor } from "../../src/tools/save-vendor.ts";
 import { undo } from "../../src/tools/undo.ts";
@@ -969,13 +969,13 @@ it.effect("a Category is restored, kept while an Item is in it, and taken out", 
     const camping = sql<{ name: string; parent_id: string | null; data: string }>`
       SELECT name, parent_id, data FROM categories WHERE id = 'camping'`;
     yield* calling(saveProperty)({ name: "Maple Street house" });
-    const created = yield* calling(saveCategory)({
+    const created = yield* calling(saveItemCategory)({
       id: "camping",
       name: "Camping",
       parent: "outdoor",
       data: { expects: ["brand"] },
     });
-    const updated = yield* calling(saveCategory)({
+    const updated = yield* calling(saveItemCategory)({
       id: "camping",
       name: "Camping gear",
       parent: "sports",
@@ -1005,10 +1005,10 @@ it.effect("a Category is restored, kept while an Item is in it, and taken out", 
     expect(yield* camping).toEqual([]);
 
     // The id is saved again. The first Category cannot come back over the second.
-    const again = yield* calling(saveCategory)({ id: "camping", name: "Camping trips" });
+    const again = yield* calling(saveItemCategory)({ id: "camping", name: "Camping trips" });
     expect((yield* undoing(takenOut.change_id as string)).refused).toMatch(
       new RegExp(
-        String.raw`newest first:\n"${String(again.change_id)}", made by save_category at ${AT}$`,
+        String.raw`newest first:\n"${String(again.change_id)}", made by save_item_category at ${AT}$`,
       ),
     );
     expect(yield* camping).toMatchObject([{ name: "Camping trips", parent_id: null }]);
@@ -1058,10 +1058,10 @@ it.effect("an undo that would bring a Category back under one that is under it i
     const sql = yield* SqlClient.SqlClient;
     const under = sql`
       SELECT id, parent_id FROM categories WHERE id IN ('camping', 'tents') ORDER BY id`;
-    yield* calling(saveCategory)({ id: "camping", name: "Camping" });
-    yield* calling(saveCategory)({ id: "tents", name: "Tents", parent: "camping" });
-    const cleared = yield* calling(saveCategory)({ id: "tents", clear: ["parent"] });
-    const swapped = yield* calling(saveCategory)({ id: "camping", parent: "tents" });
+    yield* calling(saveItemCategory)({ id: "camping", name: "Camping" });
+    yield* calling(saveItemCategory)({ id: "tents", name: "Tents", parent: "camping" });
+    const cleared = yield* calling(saveItemCategory)({ id: "tents", clear: ["parent"] });
+    const swapped = yield* calling(saveItemCategory)({ id: "camping", parent: "tents" });
 
     expect(yield* undoing(cleared.change_id as string)).toEqual({
       refused: `${LOOP}
@@ -1097,11 +1097,11 @@ const parentsOf = (...ids: ReadonlyArray<string>) =>
 it.effect("a loop by way of a third Category is refused, and the error names all three", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* calling(saveCategory)({ id: "camping", name: "Camping" });
-    yield* calling(saveCategory)({ id: "tents", name: "Tents", parent: "camping" });
-    yield* calling(saveCategory)({ id: "tent-stakes", name: "Tent stakes", parent: "tents" });
-    const cleared = yield* calling(saveCategory)({ id: "tents", clear: ["parent"] });
-    yield* calling(saveCategory)({ id: "camping", parent: "tent-stakes" });
+    yield* calling(saveItemCategory)({ id: "camping", name: "Camping" });
+    yield* calling(saveItemCategory)({ id: "tents", name: "Tents", parent: "camping" });
+    yield* calling(saveItemCategory)({ id: "tent-stakes", name: "Tent stakes", parent: "tents" });
+    const cleared = yield* calling(saveItemCategory)({ id: "tents", clear: ["parent"] });
+    yield* calling(saveItemCategory)({ id: "camping", parent: "tent-stakes" });
 
     expect(yield* undoing(cleared.change_id as string)).toEqual({
       refused: `${LOOP}
@@ -1118,13 +1118,13 @@ The Category "Tents" (tents) would be back under the Category "Camping" (camping
 
 it.effect("undoing a change of parent that makes no loop goes through", () =>
   Effect.gen(function* () {
-    yield* calling(saveCategory)({ id: "camping", name: "Camping", parent: "outdoor" });
-    yield* calling(saveCategory)({ id: "tents", name: "Tents", parent: "camping" });
-    const cleared = yield* calling(saveCategory)({ id: "tents", clear: ["parent"] });
+    yield* calling(saveItemCategory)({ id: "camping", name: "Camping", parent: "outdoor" });
+    yield* calling(saveItemCategory)({ id: "tents", name: "Tents", parent: "camping" });
+    const cleared = yield* calling(saveItemCategory)({ id: "tents", clear: ["parent"] });
     // A Category goes under the Tents, and the one above them moves, each by a save that
     // never touched the Tents.
-    yield* calling(saveCategory)({ id: "tent-stakes", name: "Tent stakes", parent: "tents" });
-    yield* calling(saveCategory)({ id: "camping", parent: "sports" });
+    yield* calling(saveItemCategory)({ id: "tent-stakes", name: "Tent stakes", parent: "tents" });
+    yield* calling(saveItemCategory)({ id: "camping", parent: "sports" });
 
     expect(yield* undoing(cleared.change_id as string)).toMatchObject({
       restored: [{ type: "category", id: "tents", name: "Tents" }],
@@ -1144,9 +1144,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* calling(saveCategory)({ id: "camping", name: "Camping", parent: "outdoor" });
-      yield* calling(saveCategory)({ id: "tents", name: "Tents", parent: "camping" });
-      const cleared = yield* calling(saveCategory)({ id: "tents", clear: ["parent"] });
+      yield* calling(saveItemCategory)({ id: "camping", name: "Camping", parent: "outdoor" });
+      yield* calling(saveItemCategory)({ id: "tents", name: "Tents", parent: "camping" });
+      const cleared = yield* calling(saveItemCategory)({ id: "tents", clear: ["parent"] });
       yield* sql`UPDATE categories SET parent_id = 'camping' WHERE id = 'outdoor'`;
 
       expect(yield* undoing(cleared.change_id as string)).toMatchObject({
@@ -1163,9 +1163,9 @@ it.effect(
 it.effect("an undo that would put a Category back into a loop is refused", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* calling(saveCategory)({ id: "camping", name: "Camping" });
-    yield* calling(saveCategory)({ id: "shelters", name: "Shelters", parent: "camping" });
-    yield* calling(saveCategory)({ id: "tents", name: "Tents", parent: "shelters" });
+    yield* calling(saveItemCategory)({ id: "camping", name: "Camping" });
+    yield* calling(saveItemCategory)({ id: "shelters", name: "Shelters", parent: "camping" });
+    yield* calling(saveItemCategory)({ id: "tents", name: "Tents", parent: "shelters" });
 
     const deleted = yield* (yield* Ids).next;
     yield* sql`INSERT INTO changes (id, tool) VALUES (${deleted}, 'delete_record')`;
@@ -1181,7 +1181,7 @@ it.effect("an undo that would put a Category back into a loop is refused", () =>
     yield* sql`UPDATE categories SET parent_id = NULL WHERE id = 'tents'`;
     yield* sql`DELETE FROM categories WHERE id = 'shelters'`;
     yield* recording("after");
-    const swapped = yield* calling(saveCategory)({ id: "camping", parent: "tents" });
+    const swapped = yield* calling(saveItemCategory)({ id: "camping", parent: "tents" });
 
     // The loop has two Categories the undo brings back, and is said once.
     expect(yield* undoing(deleted)).toEqual({
@@ -1387,7 +1387,7 @@ it.effect("undoing the save that made a Project takes out the Space and the Note
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* calling(saveProperty)({ name: "Maple Street house" });
-    const saved = yield* calling(saveProject)({
+    const saved = yield* calling(savePropertyProject)({
       title: "Back fence",
       spaces: ["Side yard"],
       note: "The HOA wants cedar.",
@@ -1406,8 +1406,8 @@ it.effect("undoing the save that made a Project takes out the Space and the Note
       put_back: [],
     });
     const counted = sql`
-      SELECT (SELECT count(*) FROM projects) AS projects,
-             (SELECT count(*) FROM project_spaces) AS project_spaces,
+      SELECT (SELECT count(*) FROM property_projects) AS projects,
+             (SELECT count(*) FROM property_project_spaces) AS project_spaces,
              (SELECT count(*) FROM spaces) AS spaces,
              (SELECT count(*) FROM notes) AS notes`;
     expect(yield* counted).toEqual([{ projects: 0, project_spaces: 0, spaces: 0, notes: 0 }]);
@@ -1429,7 +1429,7 @@ it.effect("undoing an update of a Project puts its Spaces and its dates back", (
   Effect.gen(function* () {
     yield* todayIs("2026-10-11");
     yield* calling(saveProperty)({ name: "Maple Street house" });
-    yield* calling(saveProject)({
+    yield* calling(savePropertyProject)({
       title: "Back fence",
       start_on: "2026-04",
       spaces: ["Side yard"],
@@ -1437,7 +1437,7 @@ it.effect("undoing an update of a Project puts its Spaces and its dates back", (
     const was = yield* getting("project", "id-0004");
 
     // The save closes the Project, and has it cover another Space, which the save makes.
-    const closed = yield* calling(saveProject)({
+    const closed = yield* calling(savePropertyProject)({
       id: "id-0004",
       status: "done",
       spaces: ["Back yard"],
@@ -1469,8 +1469,8 @@ it.effect("undoing an update of a Project puts its Spaces and its dates back", (
 // Project is id-0003, the Vendor id-0005, and the Quote id-0006, saved by the Change id-0007.
 const savingTheFenceQuote = Effect.gen(function* () {
   yield* calling(saveProperty)({ name: "Maple Street house" });
-  yield* calling(saveProject)({ title: "Back fence" });
-  return yield* calling(saveQuote)({
+  yield* calling(savePropertyProject)({ title: "Back fence" });
+  return yield* calling(saveProjectQuote)({
     project: "id-0003",
     vendor: "Cedar Works",
     amount: 4200,
@@ -1485,7 +1485,7 @@ it.effect("undoing an update of a Quote puts its amount back", () =>
     expect(first.change_id).toBe("id-0007");
     const [, quote] = first.created as { name: string }[];
     // A revised Quote takes the place of the old one.
-    const revised = yield* calling(saveQuote)({
+    const revised = yield* calling(saveProjectQuote)({
       project: "id-0003",
       vendor: "cedar works",
       amount: 3900,
@@ -1513,9 +1513,9 @@ it.effect("undoing an update of a Quote puts its amount back", () =>
           before: { amount: 3900, quoted_on: null },
           after: { amount: 4200, quoted_on: "2026-04-18" },
         },
-        { id: "id-0008", tool: "save_quote", quote_id: "id-0006" },
-        { id: "id-0007", tool: "save_quote", quote_id: "id-0006", before: null },
-        { id: "id-0004", tool: "save_project", quote_id: null },
+        { id: "id-0008", tool: "save_project_quote", quote_id: "id-0006" },
+        { id: "id-0007", tool: "save_project_quote", quote_id: "id-0006", before: null },
+        { id: "id-0004", tool: "save_property_project", quote_id: null },
       ],
     });
 
@@ -1527,7 +1527,7 @@ it.effect("undoing an update of a Quote puts its amount back", () =>
       put_back: [],
     });
     expect(
-      yield* sql`SELECT (SELECT count(*) FROM quotes) AS quotes,
+      yield* sql`SELECT (SELECT count(*) FROM project_quotes) AS quotes,
                         (SELECT count(*) FROM vendors) AS vendors`,
     ).toEqual([{ quotes: 0, vendors: 0 }]);
   }).pipe(Effect.provide(TestDatabase)),
@@ -1560,7 +1560,7 @@ The Project "Back fence" (id-0003) is used by ${by}.`,
       const WORK = 'the Work "Set the posts" (id-0008)';
       const NOTE = 'the Note "The HOA wants cedar." (id-0010)';
       expect(yield* undoing("id-0004")).toEqual(inUse(`${QUOTE}, ${WORK}, ${NOTE}`));
-      expect(yield* sql`SELECT title FROM projects`).toEqual([{ title: "Back fence" }]);
+      expect(yield* sql`SELECT title FROM property_projects`).toEqual([{ title: "Back fence" }]);
 
       // Each comes off the Project in turn, and then the Project can go.
       yield* undoing("id-0011");
@@ -1573,7 +1573,9 @@ The Project "Back fence" (id-0003) is used by ${by}.`,
       expect(yield* undoing("id-0004")).toMatchObject({
         taken_out: [{ type: "project", id: "id-0003", name: "Back fence" }],
       });
-      expect(yield* sql`SELECT count(*) AS projects FROM projects`).toEqual([{ projects: 0 }]);
+      expect(yield* sql`SELECT count(*) AS projects FROM property_projects`).toEqual([
+        { projects: 0 },
+      ]);
     }).pipe(Effect.provide(TestDatabase)),
 );
 
@@ -1583,9 +1585,9 @@ it.effect("an undo that would give a Quote back a Vendor another Quote has now i
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* savingTheFenceQuote;
-    const moved = yield* calling(saveQuote)({ id: "id-0006", vendor: "Post and Rail" });
+    const moved = yield* calling(saveProjectQuote)({ id: "id-0006", vendor: "Post and Rail" });
     expect(moved.change_id).toBe("id-0009");
-    const second = yield* calling(saveQuote)({ project: "id-0003", vendor: "Cedar Works" });
+    const second = yield* calling(saveProjectQuote)({ project: "id-0003", vendor: "Cedar Works" });
     expect(second.created).toEqual([
       { type: "quote", id: "id-0010", name: "Cedar Works for Back fence" },
     ]);
@@ -1594,7 +1596,7 @@ it.effect("an undo that would give a Quote back a Vendor another Quote has now i
       refused: `Nothing was undone, because a record would get back a name that another record has now. Rename the other record first, or undo the Change that made it:
 The Quote "Cedar Works for Back fence" (id-0006) would be called that again, and the Quote "Cedar Works for Back fence" (id-0010) has the name now.`,
     });
-    expect(yield* sql`SELECT id, vendor_id FROM quotes ORDER BY id`).toEqual([
+    expect(yield* sql`SELECT id, vendor_id FROM project_quotes ORDER BY id`).toEqual([
       { id: "id-0006", vendor_id: "id-0008" },
       { id: "id-0010", vendor_id: "id-0005" },
     ]);
@@ -1613,12 +1615,12 @@ The Quote "Cedar Works for Back fence" (id-0006) would be called that again, and
 it.effect("a Quote whose Vendor is not there is named by the Vendor's id", () =>
   Effect.gen(function* () {
     yield* calling(saveProperty)({ name: "Maple Street house" });
-    yield* calling(saveProject)({ title: "Back fence" });
+    yield* calling(savePropertyProject)({ title: "Back fence" });
     // The Vendor is saved by a Change of its own, so that Change can be undone on its own.
     const vendor = yield* calling(saveVendor)({ name: "Cedar Works" });
     expect(vendor.change_id).toBe("id-0006");
-    yield* calling(saveQuote)({ project: "id-0003", vendor: "Cedar Works", amount: 4200 });
-    const moved = yield* calling(saveQuote)({ id: "id-0007", vendor: "Post and Rail" });
+    yield* calling(saveProjectQuote)({ project: "id-0003", vendor: "Cedar Works", amount: 4200 });
+    const moved = yield* calling(saveProjectQuote)({ id: "id-0007", vendor: "Post and Rail" });
     // Nothing points at the first Vendor now, so it can go.
     const gone = yield* undoing("id-0006");
     expect(gone).toMatchObject({ taken_out: [{ type: "vendor", id: "id-0005" }] });
@@ -1648,7 +1650,7 @@ it.effect("a Quote that comes back with its Vendor is named by the Vendor, and n
     });
 
     // The same for a Quote that an undo restores to a Vendor it puts back in the same batch.
-    const moved = yield* calling(saveQuote)({ id: "id-0006", vendor: "Post and Rail" });
+    const moved = yield* calling(saveProjectQuote)({ id: "id-0006", vendor: "Post and Rail" });
     const back = yield* undoing(moved.change_id as string);
     expect(back).toMatchObject({
       taken_out: [{ type: "vendor", name: "Post and Rail" }],

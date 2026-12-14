@@ -7,7 +7,7 @@ import { noRecord, optional, ToolError } from "../tool.ts";
 
 export const saveRestaurant = defineSave({
   name: "save_restaurant",
-  description: `Corrects an existing Restaurant or adds verified details. Use search to find the branch by name and street address. Only log_visit creates a Restaurant, with its first meal. Omit a field or send null to keep it.`,
+  description: `Corrects an existing Restaurant or adds verified details. Use search to find the branch by name and street address. Only log_dining_visit creates a Restaurant, with its first meal. Omit a field or send null to keep it.`,
   input: Schema.Struct({
     id: Schema.String.annotate({ description: "The id of the Restaurant to update." }),
     name: optional(nameText("The corrected name of the Restaurant.")),

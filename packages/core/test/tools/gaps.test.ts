@@ -142,7 +142,7 @@ it.effect("a key with nothing under it is missing, and a zero or a false is not"
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-// Nothing checks what a Category stores under `expects` but save_category, which takes a list of
+// Nothing checks what a Category stores under `expects` but save_item_category, which takes a list of
 // names and nothing else. Anything else that got there expects nothing: a value that is not a
 // list, and an entry of a list that is not a name.
 it.effect("a Category whose expects is not a list of names expects nothing", () =>

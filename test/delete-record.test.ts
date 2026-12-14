@@ -49,7 +49,7 @@ const cleanUp = onDatabase(
                      json_extract(${SNAPSHOT}, '$.data.includes')) ${OURS})`,
   `DELETE FROM notes WHERE body ${OURS}`,
   `DELETE FROM work WHERE title ${OURS}`,
-  `DELETE FROM quotes WHERE json_extract(data, '$.includes') ${OURS}`,
+  `DELETE FROM project_quotes WHERE json_extract(data, '$.includes') ${OURS}`,
   `DELETE FROM items WHERE name ${OURS}`,
   `DELETE FROM vendors WHERE name ${OURS}`,
   `DELETE FROM categories WHERE name ${OURS}`,
@@ -69,7 +69,7 @@ const counting = (call: Call) =>
                    (SELECT count(*) FROM work_items
                      WHERE work_id IN (SELECT id FROM work WHERE title ${OURS})) AS work_items,
                    (SELECT count(*) FROM vendors WHERE name ${OURS}) AS vendors,
-                   (SELECT count(*) FROM quotes
+                   (SELECT count(*) FROM project_quotes
                      WHERE json_extract(data, '$.includes') ${OURS}) AS quotes,
                    (SELECT count(*) FROM categories WHERE name ${OURS}) AS categories,
                    (SELECT count(*) FROM notes WHERE body ${OURS}) AS notes`,
@@ -302,7 +302,7 @@ test(
         yield* call("log_work", { kind: "repair", title: ELEMENTS, vendor: SUPPLY }),
       ) as [Listed];
       const [quote] = created(
-        yield* call("save_quote", {
+        yield* call("save_project_quote", {
           project: LIGHTING,
           vendor: SUPPLY,
           amount: 850,
@@ -310,7 +310,7 @@ test(
         }),
       ) as [Listed];
       const [other] = created(
-        yield* call("save_quote", {
+        yield* call("save_project_quote", {
           project: LIGHTING,
           vendor: CLAY,
           data: { includes: `${WIRING}, revised` },
@@ -373,9 +373,9 @@ test(
   asClient((call) =>
     Effect.gen(function* () {
       const [glazes, cones, supplies] = ["kiln-glazes", "kiln-cones", "kiln-supplies"];
-      yield* call("save_category", { id: glazes, name: "Kiln glazes" });
-      yield* call("save_category", { id: cones, name: "Kiln cones", parent: glazes });
-      yield* call("save_category", { id: supplies, name: "Kiln supplies" });
+      yield* call("save_item_category", { id: glazes, name: "Kiln glazes" });
+      yield* call("save_item_category", { id: cones, name: "Kiln cones", parent: glazes });
+      yield* call("save_item_category", { id: supplies, name: "Kiln supplies" });
       const item = (name: string, category: string, extra_categories: string[]) =>
         Effect.map(
           call("save_item", { name, category, extra_categories }),

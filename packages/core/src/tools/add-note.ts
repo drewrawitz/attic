@@ -20,7 +20,7 @@ const TABLES: Readonly<Record<Noted["type"], { table: string; name: string }>> =
   work: { table: "work", name: "title" },
   vendor: { table: "vendors", name: "name" },
   space: { table: "spaces", name: "name" },
-  project: { table: "projects", name: "title" },
+  project: { table: "property_projects", name: "title" },
 };
 
 // The record a Note is to be attached to: its name, and the Property it is at, if any.

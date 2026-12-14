@@ -58,7 +58,7 @@ const isDeletable = (type: RecordType): type is Deletable => type !== "property"
 const NEVER_A_PROPERTY =
   "A Property is never deleted. One that is no longer the User's gets an end date instead: save it with save_property and give `end_on` the day it stopped being theirs. Its records stay as they are.";
 
-const NEVER_THE_DEFAULT_CATEGORY = `The Category "${DEFAULT_CATEGORY}" is never deleted: an Item is in it when a save names no Category. To call it something else, save it with save_category and a new name.`;
+const NEVER_THE_DEFAULT_CATEGORY = `The Category "${DEFAULT_CATEGORY}" is never deleted: an Item is in it when a save names no Category. To call it something else, save it with save_item_category and a new name.`;
 
 // The types whose delete takes a replacement. Other records point at one of these in a way
 // the database holds them to, so one that is in use cannot go until they point elsewhere, and
@@ -192,7 +192,7 @@ const GOING_TOO: Readonly<
   visit: {
     type: "order",
     select: `SELECT 'order' AS type, serving.id, ${nameOfRow(SHAPES.order, "serving")} AS name
-               FROM orders AS serving WHERE serving.visit_id = ?1`,
+               FROM dining_orders AS serving WHERE serving.visit_id = ?1`,
   },
   item: {
     type: "work",
@@ -275,7 +275,7 @@ interface WithSchedule extends Listed {
 const SCHEDULES_ON_GOING = `
   SELECT * FROM (
     SELECT going.type, going.id, going.name,
-           (SELECT count(*) FROM schedules AS schedule
+           (SELECT count(*) FROM maintenance_schedules AS schedule
              WHERE going.type = 'item' AND schedule.item_id = going.id) AS schedules
       FROM ${GOING} AS going)
    WHERE schedules > 0

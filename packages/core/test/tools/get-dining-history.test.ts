@@ -4,7 +4,7 @@ import { SqlClient, Statement } from "effect/sql";
 import type { ToolServices } from "../../src/tool.ts";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
 import { getDiningHistory } from "../../src/tools/get-dining-history.ts";
-import { logVisit } from "../../src/tools/log-visit.ts";
+import { logDiningVisit } from "../../src/tools/log-dining-visit.ts";
 import { saveFamilyMember } from "../../src/tools/save-family-member.ts";
 import { answer, callAsClient } from "../call.ts";
 import { TestDatabase } from "../TestDatabase.ts";
@@ -12,7 +12,7 @@ import { TestDatabase } from "../TestDatabase.ts";
 const restaurant = { name: "The Kite", address: "West Plaza" };
 const history = (input: unknown) => callAsClient(getDiningHistory, input).pipe(Effect.map(answer));
 const meal = (date: string, details = {}) =>
-  callAsClient(logVisit, { restaurant, date, ...details }).pipe(Effect.map(answer));
+  callAsClient(logDiningVisit, { restaurant, date, ...details }).pipe(Effect.map(answer));
 const dining = { preparation: { dressing: "on the side" } };
 const user = callAsClient(saveFamilyMember, {
   name: "Max",
@@ -78,7 +78,7 @@ it.effect(
       const { record } = yield* meal("2025", { orders: [mine] });
       const { id, orders } = record as { id: string; orders: { id: string }[] };
       const services = yield* Effect.context<ToolServices>();
-      const correction = callAsClient(logVisit, {
+      const correction = callAsClient(logDiningVisit, {
         id,
         orders: [{ id: orders[0].id, ordered_by: [], tasted_by: ["I"] }],
       }).pipe(
@@ -87,7 +87,7 @@ it.effect(
       );
       const interrupted = yield* history({ restaurant }).pipe(
         Effect.provideService(Statement.CurrentTransformer, (statement) =>
-          statement.compile()[0].includes("FROM visits AS record")
+          statement.compile()[0].includes("FROM dining_visits AS record")
             ? Effect.as(correction, statement)
             : Effect.succeed(statement),
         ),
@@ -108,7 +108,7 @@ it.effect("a personal match stays visible past 50 servings of the same Dish", ()
     });
     const { id, orders } = record as { id: string; orders: { dish_id: string }[] };
     const dish = orders[0].dish_id;
-    const extra = yield* callAsClient(logVisit, {
+    const extra = yield* callAsClient(logDiningVisit, {
       id,
       orders: [
         { dish, ordered_by: ["I"] },

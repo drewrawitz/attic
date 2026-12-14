@@ -1335,7 +1335,7 @@ it.effect("a Project that is not there, or is at another Property, is refused", 
     // So Work for a Project at a former Property has to say where it was done.
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
-      INSERT INTO projects (id, property_id, title)
+      INSERT INTO property_projects (id, property_id, title)
       VALUES ('project-elm', 'seed-property-elm', 'Kitchen repaint')`;
     expect(yield* logging({ ...porch, project: "project-elm" })).toEqual({
       refused:
@@ -1403,7 +1403,7 @@ it.effect("Work that moves can go into a Project at the Property it moves to", (
     yield* todayIs(TODAY);
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
-      INSERT INTO projects (id, property_id, title) VALUES
+      INSERT INTO property_projects (id, property_id, title) VALUES
         ('project-elm', 'seed-property-elm', 'Kitchen repaint'),
         ('project-patio', 'seed-property-maple', 'Patio lighting')`;
     const TRENCH = "seed-work-lighting-trench";

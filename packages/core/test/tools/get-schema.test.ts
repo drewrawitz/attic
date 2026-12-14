@@ -204,9 +204,7 @@ it.effect("get_schema warns that comparing dates as plain text misses Partial da
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-// The header is the comment the first migration opens with. SQLite does not keep it, so
-// get_schema carries a copy, and this fails if the two drift apart.
-it.effect("the conventions get_schema returns are the migration's header, word for word", () =>
+it.effect("get_schema keeps the original conventions with today's table names", () =>
   Effect.gen(function* () {
     const lines = migrations[0]!.split("\n");
     const header = lines
@@ -220,6 +218,8 @@ it.effect("the conventions get_schema returns are the migration's header, word f
 
     // The header's first line is the file's name. The conventions are everything after it.
     expect(header.slice(0, 2)).toEqual(["0001_init.sql", ""]);
-    expect(conventions).toBe(header.slice(2).join("\n"));
+    expect(conventions).toBe(
+      header.slice(2).join("\n").replace("and projects", "and property_projects"),
+    );
   }).pipe(Effect.provide(TestDatabase)),
 );

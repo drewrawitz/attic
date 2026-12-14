@@ -44,7 +44,7 @@ const union = (selects: ReadonlyArray<string>): string => {
 const RECORDS = [
   `SELECT 'item', id, 'name', name, property_id, status, NULL FROM items`,
   `SELECT 'work', id, 'title', title, property_id, NULL, date FROM work`,
-  `SELECT 'project', id, 'title', title, property_id, NULL, NULL FROM projects`,
+  `SELECT 'project', id, 'title', title, property_id, NULL, NULL FROM property_projects`,
   `SELECT 'vendor', id, 'name', name, NULL, NULL, NULL FROM vendors`,
   `SELECT 'space', id, 'name', name, property_id, NULL, NULL FROM spaces`,
   `SELECT 'note', id, 'body', body, property_id, NULL, NULL FROM notes`,
@@ -52,14 +52,14 @@ const RECORDS = [
   `SELECT 'restaurant', id, 'name', name, NULL, NULL, NULL FROM restaurants`,
   `SELECT 'family_member', id, 'name', name, NULL, NULL, NULL FROM family_members`,
   `SELECT 'dish', id, 'name', name, NULL, NULL, NULL FROM dishes`,
-  `SELECT 'visit', id, 'date', date, NULL, NULL, date FROM visits`,
-  `SELECT 'order', orders.id, iif(orders.name IS NULL, 'dish', 'name'),
-          coalesce(orders.name, dishes.name), NULL, NULL, visits.date
-     FROM orders JOIN visits ON visits.id = orders.visit_id JOIN dishes ON dishes.id = orders.dish_id`,
-  `SELECT 'review', reviews.id, 'family_member', member.name, NULL, NULL, visits.date
-     FROM reviews JOIN family_members AS member ON member.id = reviews.family_member_id
-     LEFT JOIN orders ON orders.id = reviews.order_id
-     JOIN visits ON visits.id = coalesce(reviews.visit_id, orders.visit_id)`,
+  `SELECT 'visit', id, 'date', date, NULL, NULL, date FROM dining_visits`,
+  `SELECT 'order', dining_orders.id, iif(dining_orders.name IS NULL, 'dish', 'name'),
+          coalesce(dining_orders.name, dishes.name), NULL, NULL, dining_visits.date
+     FROM dining_orders JOIN dining_visits ON dining_visits.id = dining_orders.visit_id JOIN dishes ON dishes.id = dining_orders.dish_id`,
+  `SELECT 'review', dining_reviews.id, 'family_member', member.name, NULL, NULL, dining_visits.date
+     FROM dining_reviews JOIN family_members AS member ON member.id = dining_reviews.family_member_id
+     LEFT JOIN dining_orders ON dining_orders.id = dining_reviews.order_id
+     JOIN dining_visits ON dining_visits.id = coalesce(dining_reviews.visit_id, dining_orders.visit_id)`,
 ];
 
 // A Vendor as another record shows it: its name, and its role when it has one.
@@ -89,12 +89,12 @@ const PIECES = [
      FROM work_spaces AS done_in JOIN spaces ON spaces.id = done_in.space_id`,
   `SELECT 'work', work.id, 'vendors', vendor.id, ${NAMED_VENDOR}
      FROM work JOIN vendors AS vendor ON vendor.id = work.vendor_id`,
-  ownFields("project", "projects", ["title", "data"]),
+  ownFields("project", "property_projects", ["title", "data"]),
   `SELECT 'project', covers.project_id, 'spaces', spaces.id, spaces.name
-     FROM project_spaces AS covers JOIN spaces ON spaces.id = covers.space_id`,
+     FROM property_project_spaces AS covers JOIN spaces ON spaces.id = covers.space_id`,
   // A Project's Vendors are the ones on its Quotes.
-  `SELECT 'project', quotes.project_id, 'vendors', vendor.id, ${NAMED_VENDOR}
-     FROM quotes JOIN vendors AS vendor ON vendor.id = quotes.vendor_id`,
+  `SELECT 'project', project_quotes.project_id, 'vendors', vendor.id, ${NAMED_VENDOR}
+     FROM project_quotes JOIN vendors AS vendor ON vendor.id = project_quotes.vendor_id`,
   ownFields("vendor", "vendors", ["name", "role", "data"]),
   ownFields("space", "spaces", ["name", "data"]),
   ownFields("note", "notes", ["body", "data"]),
@@ -102,15 +102,15 @@ const PIECES = [
   ownFields("dish", "dishes", ["name", "description", "data"]),
   `SELECT 'dish', dish.id, 'restaurant', NULL, branch.name || ' ' || branch.address
      FROM dishes AS dish JOIN restaurants AS branch ON branch.id = dish.restaurant_id`,
-  ownFields("visit", "visits", ["date", "notes", "kind", "data"]),
-  `SELECT 'visit', visits.id, 'restaurant', NULL, branch.name || ' ' || branch.address
-     FROM visits JOIN restaurants AS branch ON branch.id = visits.restaurant_id`,
-  ownFields("order", "orders", ["name", "description", "modifications", "data"]),
-  `SELECT 'order', orders.id, 'dish', NULL, dishes.name
-     FROM orders JOIN dishes ON dishes.id = orders.dish_id`,
-  ownFields("review", "reviews", ["observations"]),
-  `SELECT 'review', reviews.id, 'family_member', NULL, member.name
-     FROM reviews JOIN family_members AS member ON member.id = reviews.family_member_id`,
+  ownFields("visit", "dining_visits", ["date", "notes", "kind", "data"]),
+  `SELECT 'visit', dining_visits.id, 'restaurant', NULL, branch.name || ' ' || branch.address
+     FROM dining_visits JOIN restaurants AS branch ON branch.id = dining_visits.restaurant_id`,
+  ownFields("order", "dining_orders", ["name", "description", "modifications", "data"]),
+  `SELECT 'order', dining_orders.id, 'dish', NULL, dishes.name
+     FROM dining_orders JOIN dishes ON dishes.id = dining_orders.dish_id`,
+  ownFields("review", "dining_reviews", ["observations"]),
+  `SELECT 'review', dining_reviews.id, 'family_member', NULL, member.name
+     FROM dining_reviews JOIN family_members AS member ON member.id = dining_reviews.family_member_id`,
   // For "I" alone the only Family member is the User, not everyone with an i in their name.
   `${ownFields("family_member", "family_members", ["name", "data"])} WHERE ?5 IS NULL`,
   `SELECT 'family_member', family_members.id, 'aliases', alias.key, alias.value
@@ -228,9 +228,9 @@ SELECT page.position, page.type, page.id, page.name_field, page.property, page.s
   FROM page
   LEFT JOIN documents AS document ON page.field = 'documents' AND document.id = page.ref
   LEFT JOIN dishes AS dish ON page.type = 'dish' AND dish.id = page.id
-  LEFT JOIN reviews AS review ON page.type = 'review' AND review.id = page.id
-  LEFT JOIN orders AS serving ON serving.id = CASE page.type WHEN 'order' THEN page.id ELSE review.order_id END
-  LEFT JOIN visits AS meal ON meal.id = CASE page.type WHEN 'visit' THEN page.id ELSE coalesce(review.visit_id, serving.visit_id) END
+  LEFT JOIN dining_reviews AS review ON page.type = 'review' AND review.id = page.id
+  LEFT JOIN dining_orders AS serving ON serving.id = CASE page.type WHEN 'order' THEN page.id ELSE review.order_id END
+  LEFT JOIN dining_visits AS meal ON meal.id = CASE page.type WHEN 'visit' THEN page.id ELSE coalesce(review.visit_id, serving.visit_id) END
   LEFT JOIN restaurants AS restaurant ON restaurant.id = CASE page.type WHEN 'restaurant' THEN page.id ELSE coalesce(dish.restaurant_id, meal.restaurant_id) END
   LEFT JOIN family_members AS member ON page.type = 'family_member' AND member.id = page.id
  WHERE page.position <= ${MOST_RESULTS + 1}

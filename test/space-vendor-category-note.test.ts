@@ -12,7 +12,7 @@ import {
 import { mcp } from "./support/mcp-client.ts";
 import { dateIn, timeZoneOnAnotherDate } from "./support/timezones.ts";
 
-// What `save_space`, `save_vendor`, `save_category`, and `add_note` do is tested on Node
+// What `save_space`, `save_vendor`, `save_item_category`, and `add_note` do is tested on Node
 // SQLite, in packages/core. In the Worker each save is one D1 batch (ADR 0006), a Change can
 // hold records of two types, and today's date is read from the Worker's own clock. So these go
 // through the real Worker on local D1, with the made-up household loaded. Its Maple Street
@@ -79,7 +79,7 @@ test(
       save_vendor: {
         properties: { id: text, name: text, role: text, data, note: text, clear: clear("role") },
       },
-      save_category: {
+      save_item_category: {
         properties: {
           id: described({ type: "string" }),
           name: text,
@@ -238,7 +238,7 @@ test(
   "a Category saved under a parent shows there in get_schema, and a loop is refused",
   asClient((call) =>
     Effect.gen(function* () {
-      const saved = yield* call("save_category", {
+      const saved = yield* call("save_item_category", {
         id: CATEGORY,
         name: "Sunroom furniture",
         parent: "furniture",
@@ -269,11 +269,13 @@ test(
         children: [],
       });
 
-      expect((yield* call("save_category", { id: "furniture", parent: CATEGORY })).refused).toBe(
+      expect(
+        (yield* call("save_item_category", { id: "furniture", parent: CATEGORY })).refused,
+      ).toBe(
         `"${CATEGORY}" is under "furniture" already, so "furniture" cannot go under it. That would make a loop.`,
       );
       expect(
-        (yield* call("save_category", { id: CATEGORY, parent: "furnishings" })).refused,
+        (yield* call("save_item_category", { id: CATEGORY, parent: "furnishings" })).refused,
       ).toContain('There is no Category "furnishings".');
     }),
   ),

@@ -34,10 +34,10 @@ const cleanUp = onDatabase(
                      json_extract(coalesce(after, before), '$.name'),
                      json_extract(coalesce(after, before), '$.notes')) ${OURS})`,
   `DELETE FROM documents WHERE title ${OURS}`,
-  `DELETE FROM reviews WHERE family_member_id IN (SELECT id FROM family_members WHERE name ${OURS})`,
+  `DELETE FROM dining_reviews WHERE family_member_id IN (SELECT id FROM family_members WHERE name ${OURS})`,
   `DELETE FROM family_members WHERE name ${OURS}`,
-  `DELETE FROM orders WHERE visit_id IN (SELECT id FROM visits WHERE notes ${OURS})`,
-  `DELETE FROM visits WHERE notes ${OURS}`,
+  `DELETE FROM dining_orders WHERE visit_id IN (SELECT id FROM dining_visits WHERE notes ${OURS})`,
+  `DELETE FROM dining_visits WHERE notes ${OURS}`,
   `DELETE FROM dishes WHERE name ${OURS}`,
   `DELETE FROM restaurants WHERE name ${OURS}`,
   `DELETE FROM vendors WHERE name ${OURS}`,
@@ -318,7 +318,7 @@ test(
       const member = yield* call("save_family_member", { name: "Upload test diner" });
       const family_member = (member.record as Fields).id;
       const salmon = { name: "Upload test salmon", description: "Cedar plank" };
-      const recap = yield* call("log_visit", {
+      const recap = yield* call("log_dining_visit", {
         restaurant,
         date: "2026-05-17",
         notes: "Upload test lunch",
@@ -415,7 +415,7 @@ test(
         ],
       });
 
-      const other = yield* call("log_visit", {
+      const other = yield* call("log_dining_visit", {
         restaurant,
         date: "2025",
         notes: "Upload test dinner",
@@ -472,7 +472,7 @@ test(
   asClient((call) =>
     Effect.gen(function* () {
       yield* householdCommand("remove");
-      const meal = yield* call("log_visit", {
+      const meal = yield* call("log_dining_visit", {
         restaurant: { name: "Upload test cafe", address: "Sample plaza" },
         notes: "Upload test snack",
       });

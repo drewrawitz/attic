@@ -7,7 +7,7 @@ import { checkSignature } from "../../src/signed-address.ts";
 import { ToolError, type ToolServices } from "../../src/tool.ts";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
 import { getRecord } from "../../src/tools/get-record.ts";
-import { logVisit } from "../../src/tools/log-visit.ts";
+import { logDiningVisit } from "../../src/tools/log-dining-visit.ts";
 import { receiveFile, requestUploadLink } from "../../src/tools/request-upload-link.ts";
 import { saveDish } from "../../src/tools/save-dish.ts";
 import { saveItem } from "../../src/tools/save-item.ts";
@@ -246,7 +246,7 @@ const restaurant = { name: "Fork and Kite", address: "Sample plaza West" };
 it.effect("a menu page can protect a Dish before an Order exists, without a Property", () =>
   Effect.gen(function* () {
     yield* todayIs(TODAY);
-    const meal = answer(yield* callAsClient(logVisit, { restaurant }));
+    const meal = answer(yield* callAsClient(logDiningVisit, { restaurant }));
     const branch = (meal.record as { restaurant_id: string }).restaurant_id;
     const saved = answer(yield* callAsClient(saveDish, { restaurant: branch, name: "Bisque" }));
     const dish = { type: "dish", id: (saved.record as { id: string }).id };
@@ -274,7 +274,7 @@ it.effect(
       yield* loadHousehold;
       yield* todayIs(TODAY);
       const meal = answer(
-        yield* callAsClient(logVisit, { restaurant, orders: [{ name: "Soup" }] }),
+        yield* callAsClient(logDiningVisit, { restaurant, orders: [{ name: "Soup" }] }),
       );
       const order = { type: "order", id: (meal.orders as [{ id: string }])[0].id };
       const visit = { type: "visit", id: (meal.record as { id: string }).id };
@@ -336,7 +336,7 @@ it.effect("deleting one Order keeps a shared page and its plate can come back fo
   Effect.gen(function* () {
     yield* todayIs(TODAY);
     const meal = answer(
-      yield* callAsClient(logVisit, {
+      yield* callAsClient(logDiningVisit, {
         restaurant,
         orders: [{ name: "Soup" }, { name: "Tea" }],
       }),

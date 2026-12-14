@@ -53,7 +53,7 @@ const DATE_YEAR_ONLY = `coalesce(length(work.date) = 4, 0)`;
 //   key_gap   for each of those Items, the `data` keys it has nothing under that one of its
 //             Categories expects. `item_in_category` walks the Category tree, so the keys are
 //             those of the Item's primary Category, its extra ones, and all their parents.
-//             save_category takes a list of names for `expects` and nothing else, and anything
+//             save_item_category takes a list of names for `expects` and nothing else, and anything
 //             else that got there expects nothing
 //   item_gap  the Items with something missing. The ones in no Space come first, because no
 //             Space can be asked for to see them. The rest go by Space and then by name

@@ -6,9 +6,7 @@ import { formatRow } from "../output.ts";
 import type { ProjectStatus } from "../project.ts";
 import { defineTool, NoInput } from "../tool.ts";
 
-// The conventions the data follows: the header of migrations/0001_init.sql without its first
-// line, which names the file. SQLite does not keep a comment that sits outside a statement, so
-// this copy is how the header reaches a client. A test holds the two together.
+// SQLite drops the header of 0001_init.sql. Publish it with the table name from 0013.
 const CONVENTIONS = `Vocabulary: see GLOSSARY.md. Property, Space, Item, Fixture, Belonging, Work, Project,
 Quote, Vendor, Schedule, Document, Note, and Change mean what it says there.
 
@@ -41,7 +39,7 @@ Conventions inside \`data\`:
   key names come from the well-known list that the get_schema tool publishes
 
 Deleting: a row that other rows point at can't be deleted until they are re-pointed.
-That is why references to vendors, spaces, categories, and projects have no
+That is why references to vendors, spaces, categories, and property_projects have no
 ON DELETE action. Properties are never deleted.
 
 No FTS5 table on purpose (ADR 0003): D1 can't export a database with virtual tables,
@@ -246,14 +244,14 @@ export const getSchema = defineTool({
       return {
         conventions: CONVENTIONS,
         dining:
-          "Only visits record meals. Use visits.date for when the meal happened, even if logged later. visits.notes is plain text, including who wanted to try what next time and why. visit_attendees records attendance only. Each orders row is one serving at that Visit, with the name, description and modifications from that meal. Join order_members for who ordered it (several for a shared plate), order_tasters for who only tried it. Count shared Orders once by orders.id. Only family_members.is_user = 1 means the User. " +
-          "In reviews, family_member_id identifies the reviewer. Join by order_id for a serving, including a taste, or by visit_id for an explicit overall opinion. Each Family member has at most one Review per Order or Visit. Read rating (1 through 5 with at most one decimal place), observations (their own words) and repeat (yes, no or maybe to ordering again or returning) independently. NULL means unstated. Keep stated tastes in family_members.data.dining separate from Reviews.",
+          "Only dining_visits record meals. Use dining_visits.date for when the meal happened, even if logged later. dining_visits.notes is plain text, including who wanted to try what next time and why. dining_visit_attendees records attendance only. Each dining_orders row is one serving at that Visit, with the name, description and modifications from that meal. Join dining_order_members for who ordered it (several for a shared plate), dining_order_tasters for who only tried it. Count shared Orders once by dining_orders.id. Only family_members.is_user = 1 means the User. " +
+          "In dining_reviews, family_member_id identifies the reviewer. Join by order_id for a serving, including a taste, or by visit_id for an explicit overall opinion. Each Family member has at most one Review per Order or Visit. Read rating (1 through 5 with at most one decimal place), observations (their own words) and repeat (yes, no or maybe to ordering again or returning) independently. NULL means unstated. Keep stated tastes in family_members.data.dining separate from Reviews.",
         dining_comparison: {
           description:
             "Dishes both people rated at least 4 out of 5, counting each qualifying Order once. Replace id1 and id2 with their Family member ids.",
           sql: `SELECT o.dish_id, d.name, count(DISTINCT o.id) AS plates
-                  FROM orders o JOIN dishes d ON d.id = o.dish_id
-                  JOIN reviews r ON r.order_id = o.id
+                  FROM dining_orders o JOIN dishes d ON d.id = o.dish_id
+                  JOIN dining_reviews r ON r.order_id = o.id
                  WHERE r.family_member_id IN ('id1', 'id2') AND r.rating >= 4
                  GROUP BY o.dish_id HAVING count(DISTINCT r.family_member_id) = 2`,
         },

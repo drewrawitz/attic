@@ -4,13 +4,14 @@ import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { addNote } from "../../src/tools/add-note.ts";
 import { getRecord } from "../../src/tools/get-record.ts";
-import { saveProject } from "../../src/tools/save-project.ts";
+import { savePropertyProject } from "../../src/tools/save-property-project.ts";
 import { answer, call, callAsClient, todayIs } from "../call.ts";
 import { loadHousehold } from "../household.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
 // A Project saved the way a client saves one: checked against the tool's input first.
-const saving = (input: unknown) => callAsClient(saveProject, input).pipe(Effect.map(answer));
+const saving = (input: unknown) =>
+  callAsClient(savePropertyProject, input).pipe(Effect.map(answer));
 
 const getting = (type: string, id: string) =>
   call(getRecord, { type, id }).pipe(Effect.map(answer));
@@ -65,7 +66,7 @@ it.effect("a Project saved with two Spaces, one of them new, shows both", () =>
       changes: [
         {
           id: "id-0003",
-          tool: "save_project",
+          tool: "save_property_project",
           created_at: expect.any(String),
           undoes: null,
           // The Changes of a Project's Quotes are listed with its own, and this is its own.
@@ -95,7 +96,7 @@ it.effect("a Project saved with two Spaces, one of them new, shows both", () =>
       name: "Side yard",
       property: "Maple Street house",
       projects: [{ id: "id-0002", title: "Back fence", status: "open" }],
-      changes: [{ id: "id-0003", tool: "save_project", before: null }],
+      changes: [{ id: "id-0003", tool: "save_property_project", before: null }],
     });
     const sql = yield* SqlClient.SqlClient;
     expect(
@@ -194,8 +195,8 @@ it.effect("today is the date in the configured timezone, not the UTC date", () =
 const counting = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const [counted] = yield* sql`
-    SELECT (SELECT count(*) FROM projects) AS projects,
-           (SELECT count(*) FROM project_spaces) AS project_spaces,
+    SELECT (SELECT count(*) FROM property_projects) AS projects,
+           (SELECT count(*) FROM property_project_spaces) AS project_spaces,
            (SELECT count(*) FROM spaces) AS spaces,
            (SELECT count(*) FROM notes) AS notes,
            (SELECT count(*) FROM changes) AS changes`;
@@ -294,7 +295,7 @@ it.effect("spaces replaces the set on an update, and the Change has the set befo
       changes: [
         {
           id: "id-0002",
-          tool: "save_project",
+          tool: "save_property_project",
           before: { title: "Outdoor lighting", spaces: [EXTERIOR] },
           after: { title: "Outdoor lighting", spaces: ["id-0001", "seed-space-garage"] },
         },
@@ -392,7 +393,7 @@ it.effect("the optional Note is attached to the Project, at the Project's Proper
   }).pipe(Effect.provide(TestDatabase)),
 );
 
-it.effect("a field save_project does not have is turned away by name", () =>
+it.effect("a field save_property_project does not have is turned away by name", () =>
   Effect.gen(function* () {
     yield* loadHousehold;
     const before = yield* counting;

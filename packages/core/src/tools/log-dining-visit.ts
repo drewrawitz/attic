@@ -122,9 +122,9 @@ const planOrders = Effect.fnUntraced(function* (
       ? []
       : yield* sql<Existing>`
     SELECT id, visit_id, dish_id,
-           (SELECT json_group_array(family_member_id) FROM order_members WHERE order_id = orders.id) AS ordered_by,
-           (SELECT json_group_array(family_member_id) FROM order_tasters WHERE order_id = orders.id) AS tasted_by
-      FROM orders WHERE id IN (SELECT value FROM json_each(${JSON.stringify(entries.ids)}))`;
+           (SELECT json_group_array(family_member_id) FROM dining_order_members WHERE order_id = dining_orders.id) AS ordered_by,
+           (SELECT json_group_array(family_member_id) FROM dining_order_tasters WHERE order_id = dining_orders.id) AS tasted_by
+      FROM dining_orders WHERE id IN (SELECT value FROM json_each(${JSON.stringify(entries.ids)}))`;
   const existing = new Map(rows.map((row) => [row.id, row]));
   const menu = yield* dishesFor(
     restaurant,
@@ -223,8 +223,8 @@ const planOrders = Effect.fnUntraced(function* (
   );
 });
 
-export const logVisit = defineSave({
-  name: "log_visit",
+export const logDiningVisit = defineSave({
+  name: "log_dining_visit",
   description: DESCRIPTION,
   input: Schema.Struct({
     restaurant: optional(
@@ -271,7 +271,7 @@ export const logVisit = defineSave({
         id === undefined
           ? []
           : yield* sql<{ restaurant_id: string; date: string }>`
-        SELECT restaurant_id, date FROM visits WHERE id = ${id}`;
+        SELECT restaurant_id, date FROM dining_visits WHERE id = ${id}`;
       if (id !== undefined && !was) return yield* noRecord("visit", id);
       const branch = yield* restaurantFor(restaurant, confirm_distinct, was?.restaurant_id);
       const now = yield* today;

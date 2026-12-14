@@ -91,7 +91,7 @@ export const closestTo = (given: string, categories: ReadonlyArray<Category>) =>
 
 /**
  * The Category with an id, among the ones there are. A Category must already exist: one that
- * does not is an error that lists the closest matches. save_category is the only tool that
+ * does not is an error that lists the closest matches. save_item_category is the only tool that
  * makes one.
  */
 export const categoryAmong = (given: string, categories: ReadonlyArray<Category>) => {
@@ -100,7 +100,7 @@ export const categoryAmong = (given: string, categories: ReadonlyArray<Category>
     ? Effect.succeed(found)
     : Effect.fail(
         new ToolError({
-          message: `There is no Category "${given}". ${closestTo(given, categories)} get_schema lists every Category, and save_category adds one.`,
+          message: `There is no Category "${given}". ${closestTo(given, categories)} get_schema lists every Category, and save_item_category adds one.`,
         }),
       );
 };
