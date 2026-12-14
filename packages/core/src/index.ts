@@ -2,6 +2,7 @@ import type { Prompt } from "./prompt.ts";
 import type { Tool } from "./tool.ts";
 import { addNote } from "./tools/add-note.ts";
 import { deleteRecord } from "./tools/delete-record.ts";
+import { due } from "./tools/due.ts";
 import { gaps } from "./tools/gaps.ts";
 import { getDiningHistory } from "./tools/get-dining-history.ts";
 import { getDocumentLink } from "./tools/get-document-link.ts";
@@ -64,6 +65,7 @@ export const tools: ReadonlyArray<Tool> = [
   getRecord,
   getVehicle,
   getDiningHistory,
+  due,
   gaps,
   walkTheHouse,
   saveProperty,

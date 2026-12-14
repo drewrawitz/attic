@@ -58,8 +58,10 @@ export const DATA_KEYS = {
     model: "The exact model, as the maker writes it.",
     serial: "The serial number.",
     warranty_until: "When the warranty runs out. May be a Partial date.",
+    return_until: "Last date to return the Item. May be a Partial date.",
+    applecare_add_until: "Last date to add AppleCare coverage. May be a Partial date.",
     parts:
-      "The Item's current Parts, keyed by slug. Keep `name`, `size` and the manufacturer's `part_number` distinct. A tire size alone is not a part number.",
+      "The Item's current Parts, keyed by slug. Keep `name`, `size` and the manufacturer's `part_number` distinct. A tire size alone is not a part number. A Part's `next_due` is a reported date, possibly a Partial date, not a Schedule.",
     year: "The vehicle's model year, when known.",
     trim: "The vehicle's trim or configuration.",
     vehicle_specs:
@@ -93,6 +95,7 @@ export const DATA_KEYS = {
     permit: "The permit number.",
     payments: "The payments made for the Work.",
     replaced: "What was replaced.",
+    next_due: "A reported date for follow-up, possibly a Partial date, not a Schedule.",
     odometer_miles:
       "Optional nonnegative mileage observed on dated Work. Never assume a legacy odometer is in miles.",
     vehicle_service:
