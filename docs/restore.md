@@ -2,6 +2,15 @@
 
 **Stop writes first.** Disconnect clients and let any uploads finish. If the account still works, take a [manual backup](../README.md#backup-by-hand) before changing anything. Keep the last good backup too.
 
+## Keep the Worker and database together across migration 0013
+
+The [live cutover](https://github.com/drewrawitz/attic/issues/115) needs separate approval. Save the previous Worker revision and a D1 bookmark. Check that `vp run ready` passed on the revision you intend to deploy. Stop if the manual backup fails, files are unexpectedly missing, or the deployment plan includes unrelated migrations or resource replacements. Deploy the table renames and matching Worker in one maintenance window. Keep clients disconnected while the two versions differ.
+
+[Refresh tools and `get_schema`](../README.md#refresh-clients-after-migration-0013) in one client. Check a Project with a Quote, scheduled Work, a shared Order and its Document using reads only. Resume writes once the checks pass. If they fail, keep writes paused and agree on recovery before restoring anything.
+
+- After Time Travel, check the database's `__alchemy_migrations` and table names. A database through 0012 (`projects`, `visits`) needs the saved pre-rename Worker. One through 0013 (`property_projects`, `dining_visits`) needs the matching new Worker. Rolling back only the Worker after migration leaves it querying missing tables.
+- A zip restore upgrades a copy to the **destination** schema. Use the Worker from the checkout that deployed the fresh stage, even for a pre-rename zip. Repeat the read checks before switching clients.
+
 ## If only the database is wrong, try D1 Time Travel first
 
 For one mistaken Change, use `undo` if possible. A database rollback also loses every good Change after the point you pick.
