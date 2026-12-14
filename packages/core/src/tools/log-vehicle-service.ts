@@ -60,7 +60,7 @@ export const logVehicleService = defineSave({
     purpose: optional(
       Schema.Literals(["service", "paperwork"]).annotate({
         description:
-          "Independent of kind. Defaults to service. Use paperwork for registration or title fees.",
+          "Defaults to service for new visits. Use paperwork for registration or title fees. Give the purpose when first adopting older Work of kind other or improvement.",
       }),
     ),
     services: optional(Services),
@@ -97,9 +97,15 @@ export const logVehicleService = defineSave({
         });
       }
 
-      // A correction only patches the fields given. The first recap, including one on old
-      // Work, supplies defaults. Leave legacy readings and units alone until corrected.
+      // An old inspection, repair or maintenance entry already identifies service.
+      // A correction to a fee alone does not tell us whether it was paperwork.
       const first = previous?.vehicle_service === undefined;
+      const kind = work.kind ?? was?.kind;
+      if (first && was && !purpose && (kind === "other" || kind === "improvement")) {
+        return yield* new ToolError({
+          message: `Give purpose as service or paperwork for Work ${work.id}, or use log_work to leave it unclassified.`,
+        });
+      }
       const { id, steps } = yield* plan({
         ...work,
         clear: clear.filter((field) => field !== "odometer_miles"),
@@ -108,8 +114,7 @@ export const logVehicleService = defineSave({
             ? { purpose: purpose ?? "service", services: services ?? [] }
             : { purpose, services },
           odometer_miles: miles,
-          ...(miles !== undefined &&
-            previous?.odometer !== undefined && { odometer: null, odometer_unit: null }),
+          ...(miles !== undefined && { odometer: null, odometer_unit: null }),
         },
       });
       return { steps, show: { type: "work", id } };

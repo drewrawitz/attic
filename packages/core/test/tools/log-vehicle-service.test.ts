@@ -227,6 +227,45 @@ it.effect("adopting old off-site Work preserves ambiguous mileage until explicit
   }).pipe(Effect.provide(TestDatabase)),
 );
 
+it.effect("a legacy vehicle_service note stays editable without becoming a recap", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    yield* sql`INSERT INTO work (id, kind, title, data) VALUES
+      ('old', 'inspection', 'Check', '{"vehicle_service":"Passed"}')`;
+    yield* sql`INSERT INTO work_items VALUES ('old', 'car')`;
+    const result = yield* log({ vehicle, id: "old", cost: 35 });
+    expect(result.refused).toContain("log_work");
+    const corrected = yield* call(logWork, { id: "old", cost: 35 });
+    expect(corrected.record).toMatchObject({ cost: 35, data: { vehicle_service: "Passed" } });
+    expect(yield* sql`SELECT tool FROM changes`).toEqual([{ tool: "log_work" }]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect(
+  "a correction to older paperwork needs its purpose and replaces stale mileage units",
+  () =>
+    Effect.gen(function* () {
+      yield* garage;
+      yield* call(logWork, {
+        item_ids: [vehicle],
+        clear: ["property"],
+        kind: "other",
+        title: "Registration",
+        date: "2025",
+        data: { odometer_miles: 2000, odometer_unit: "km" },
+      });
+      const piece = { vehicle, id: "id-0001", cost: 35 };
+      expect((yield* log(piece)).refused).toContain("purpose");
+      const adopted = yield* log({ ...piece, purpose: "paperwork" });
+      expect(adopted.record).toHaveProperty("data.odometer_unit", "km");
+      const corrected = yield* log({ ...piece, odometer_miles: 1243 });
+      expect(corrected.record).toHaveProperty("data", {
+        odometer_miles: 1243,
+        vehicle_service: { purpose: "paperwork", services: [] },
+      });
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
 it.effect("an invalid recap leaves no Work, Vendor or Change, even at the last service", () =>
   Effect.gen(function* () {
     const sql = yield* garage;

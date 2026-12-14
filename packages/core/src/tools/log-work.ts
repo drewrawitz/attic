@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import { partialDate } from "../dates.ts";
 import { amount, inCents } from "../money.ts";
 import { noteOn, notesMovedTo } from "../note.ts";
-import { storedObject } from "../output.ts";
+import { isObject, storedObject } from "../output.ts";
 import { projectAmong, projectsById, type Project } from "../project.ts";
 import { orAtNoProperty, propertyForOnce } from "../property.ts";
 import {
@@ -162,6 +162,7 @@ type Entry = typeof Entry.Type;
 interface Existing {
   readonly id: string;
   readonly title: string;
+  readonly kind: (typeof KINDS)[number];
   readonly date: string | null;
   readonly data: string;
   readonly source_fact: string | null;
@@ -187,7 +188,7 @@ const workNow = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
   const sql = yield* SqlClient.SqlClient;
   // The Notes come back as the text of a JSON list.
   const rows = yield* sql<Omit<Existing, "notes"> & { readonly notes: string }>`
-    SELECT work.id, work.title, work.property_id, work.date, work.data, work.schedule_id,
+    SELECT work.id, work.title, work.kind, work.property_id, work.date, work.data, work.schedule_id,
            (SELECT fact FROM vehicle_fact_sources WHERE work_id = work.id ORDER BY fact LIMIT 1) AS source_fact,
            EXISTS (SELECT 1 FROM work_spaces WHERE work_id = work.id) AS has_spaces,
            (SELECT count(*) FROM work_items WHERE work_id = work.id) AS item_count,
@@ -356,14 +357,23 @@ const stepsFor = Effect.fnUntraced(function* (
   };
 });
 
+// Before this key was reserved it could hold unrelated data, including plain text.
+const isRecap = (value: unknown) => isObject(value) && Array.isArray(value.services);
+
 // log_vehicle_service can adopt an old shop visit, but cannot change what it belongs to.
 export const vehicleWork = Effect.fnUntraced(function* (vehicle: string, id: string | undefined) {
   const was = id === undefined ? undefined : (yield* workNow([id])).get(id);
   if (id !== undefined && !was) return yield* noRecord("work", id);
+  const data = was ? storedObject(was.data) : {};
   if (was) {
     if (was.source_fact !== null) {
       return yield* new ToolError({
         message: `Work ${id} establishes ${was.source_fact}. Undo the Change that set the current fact before replacing its source.`,
+      });
+    }
+    if (Object.hasOwn(data, "vehicle_service") && !isRecap(data.vehicle_service)) {
+      return yield* new ToolError({
+        message: `Work ${id} already uses data.vehicle_service for another value. Use log_work to correct the Work without replacing that value.`,
       });
     }
     if (
@@ -381,7 +391,7 @@ export const vehicleWork = Effect.fnUntraced(function* (vehicle: string, id: str
   }
   const shared = yield* sharedByEntries;
   return {
-    was: was && { date: was.date, data: storedObject(was.data) },
+    was: was && { date: was.date, kind: was.kind, data },
     plan: (entry: Entry) =>
       stepsFor(
         was
@@ -417,7 +427,7 @@ export const logWork = defineSave({
         const was = entry.id === undefined ? undefined : existing.get(entry.id);
         if (
           was?.source_fact ||
-          (was && Object.hasOwn(storedObject(was.data), "vehicle_service")) ||
+          (was && isRecap(storedObject(was.data).vehicle_service)) ||
           Object.hasOwn(entry.data ?? {}, "vehicle_service")
         ) {
           const which = entry.id === undefined ? "New Work" : `Work ${entry.id}`;
