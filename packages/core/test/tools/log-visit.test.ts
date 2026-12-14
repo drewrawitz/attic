@@ -105,7 +105,14 @@ it.effect("each rating is optional and exact to a tenth on either kind of Review
     expect(
       (yield* log({ restaurant, reviews: [{ family_member: "I", observations: "  " }] })).refused,
     ).toContain("observations");
-    for (const table of ["restaurants", "visits", "dishes", "orders", "reviews", "changes"]) {
+    for (const table of [
+      "restaurants",
+      "dining_visits",
+      "dishes",
+      "dining_orders",
+      "dining_reviews",
+      "changes",
+    ]) {
       expect(yield* sql`SELECT * FROM ${sql(table)}`).toEqual([]);
     }
     for (const rating of [1, 3.4, 5]) {
@@ -265,7 +272,7 @@ it.effect(
         orders: [{ ...plate, id: "id-0004" }],
         changes: [{ id: result.change_id }],
       });
-      expect(yield* sql`SELECT id FROM visits`).toEqual([{ id: result.visit_id }]);
+      expect(yield* sql`SELECT id FROM dining_visits`).toEqual([{ id: result.visit_id }]);
       expect((yield* reverse(result.change_id)).taken_out).toHaveLength(4);
     }).pipe(Effect.provide(TestDatabase)),
 );
@@ -273,11 +280,11 @@ it.effect(
 it.effect("a rejected Order fails the save and leaves no Visit or Change", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`CREATE TRIGGER refuse_order BEFORE INSERT ON orders
+    yield* sql`CREATE TRIGGER refuse_order BEFORE INSERT ON dining_orders
       BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`;
     const { result } = yield* readingLog(log({ restaurant, orders: [plate] }));
     expect(result).toEqual({ refused: UNEXPECTED.text });
-    expect(yield* sql`SELECT id FROM visits`).toEqual([]);
+    expect(yield* sql`SELECT id FROM dining_visits`).toEqual([]);
     expect(yield* sql`SELECT id FROM changes`).toEqual([]);
   }).pipe(Effect.provide(TestDatabase)),
 );
@@ -583,11 +590,11 @@ it.effect(
       const deleted = yield* remove("visit", id);
       expect(deleted.removed).toHaveLength(3);
       for (const table of [
-        "orders",
-        "order_members",
-        "order_tasters",
-        "visits",
-        "visit_attendees",
+        "dining_orders",
+        "dining_order_members",
+        "dining_order_tasters",
+        "dining_visits",
+        "dining_visit_attendees",
       ]) {
         expect(yield* sql`SELECT * FROM ${sql(table)}`).toEqual([]);
       }
@@ -685,8 +692,8 @@ it.effect.prop(
         // A replay must not create a second meal, even if the original is gone.
         expect(
           yield* sql`SELECT (SELECT count(*) FROM changes) AS changes,
-          (SELECT count(*) FROM visits) AS visits, (SELECT count(*) FROM orders) AS orders,
-          (SELECT count(*) FROM reviews) AS reviews`,
+          (SELECT count(*) FROM dining_visits) AS visits, (SELECT count(*) FROM dining_orders) AS orders,
+          (SELECT count(*) FROM dining_reviews) AS reviews`,
         ).toEqual([
           {
             changes,
@@ -727,8 +734,8 @@ it.effect("indexed errors leave no new branch, meal, menu or Change", () =>
     expect((yield* attempt(Array(51).fill(plate))).refused).toContain("50");
     expect((yield* log({ restaurant: "missing" })).refused).toContain("no Restaurant");
     expect((yield* log({ id: "missing" })).refused).toContain("no Visit");
-    expect(yield* sql`SELECT id FROM visits`).toEqual([]);
-    expect(yield* sql`SELECT id FROM orders`).toEqual([]);
+    expect(yield* sql`SELECT id FROM dining_visits`).toEqual([]);
+    expect(yield* sql`SELECT id FROM dining_orders`).toEqual([]);
     expect(yield* sql`SELECT id FROM restaurants`).toEqual([{ id: "east" }]);
     expect(yield* sql`SELECT id FROM dishes`).toEqual([{ id: "soup" }]);
     expect(yield* sql`SELECT id FROM changes`).toEqual([]);

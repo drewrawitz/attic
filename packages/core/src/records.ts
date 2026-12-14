@@ -240,7 +240,7 @@ export const SHAPES = {
     },
   },
   project: {
-    table: "projects",
+    table: "property_projects",
     columns: [
       "id",
       "property_id",
@@ -256,7 +256,7 @@ export const SHAPES = {
     links: [
       {
         name: "spaces",
-        table: "project_spaces",
+        table: "property_project_spaces",
         from: "project_id",
         to: "space_id",
         of: ["space"],
@@ -266,7 +266,7 @@ export const SHAPES = {
     pointerColumns: { property_id: "property" },
   },
   quote: {
-    table: "quotes",
+    table: "project_quotes",
     columns: [
       "id",
       "project_id",
@@ -344,14 +344,14 @@ export const SHAPES = {
     unique: [["restaurant_id", "name"]],
   },
   visit: {
-    table: "visits",
+    table: "dining_visits",
     columns: ["id", "restaurant_id", "date", "kind", "notes", "data", "created_at", "updated_at"],
-    links: [familyLink("attendees", "visit_attendees", "visit_id")],
+    links: [familyLink("attendees", "dining_visit_attendees", "visit_id")],
     namedBy: "date",
     pointerColumns: { restaurant_id: "restaurant" },
   },
   order: {
-    table: "orders",
+    table: "dining_orders",
     columns: [
       "id",
       "visit_id",
@@ -364,15 +364,15 @@ export const SHAPES = {
       "updated_at",
     ],
     links: [
-      familyLink("ordered_by", "order_members", "order_id"),
-      familyLink("tasted_by", "order_tasters", "order_id"),
+      familyLink("ordered_by", "dining_order_members", "order_id"),
+      familyLink("tasted_by", "dining_order_tasters", "order_id"),
     ],
     // The Dish identifies the Order even when its historical menu name is unknown.
     namedBy: { columns: ["dish_id"], between: "" },
     pointerColumns: { visit_id: "visit", dish_id: "dish" },
   },
   review: {
-    table: "reviews",
+    table: "dining_reviews",
     columns: [
       "id",
       "family_member_id",

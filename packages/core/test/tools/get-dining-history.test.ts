@@ -87,7 +87,7 @@ it.effect(
       );
       const interrupted = yield* history({ restaurant }).pipe(
         Effect.provideService(Statement.CurrentTransformer, (statement) =>
-          statement.compile()[0].includes("FROM visits AS record")
+          statement.compile()[0].includes("FROM dining_visits AS record")
             ? Effect.as(correction, statement)
             : Effect.succeed(statement),
         ),

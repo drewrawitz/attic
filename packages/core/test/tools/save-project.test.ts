@@ -194,8 +194,8 @@ it.effect("today is the date in the configured timezone, not the UTC date", () =
 const counting = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const [counted] = yield* sql`
-    SELECT (SELECT count(*) FROM projects) AS projects,
-           (SELECT count(*) FROM project_spaces) AS project_spaces,
+    SELECT (SELECT count(*) FROM property_projects) AS projects,
+           (SELECT count(*) FROM property_project_spaces) AS project_spaces,
            (SELECT count(*) FROM spaces) AS spaces,
            (SELECT count(*) FROM notes) AS notes,
            (SELECT count(*) FROM changes) AS changes`;

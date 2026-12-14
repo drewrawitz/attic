@@ -1406,8 +1406,8 @@ it.effect("undoing the save that made a Project takes out the Space and the Note
       put_back: [],
     });
     const counted = sql`
-      SELECT (SELECT count(*) FROM projects) AS projects,
-             (SELECT count(*) FROM project_spaces) AS project_spaces,
+      SELECT (SELECT count(*) FROM property_projects) AS projects,
+             (SELECT count(*) FROM property_project_spaces) AS project_spaces,
              (SELECT count(*) FROM spaces) AS spaces,
              (SELECT count(*) FROM notes) AS notes`;
     expect(yield* counted).toEqual([{ projects: 0, project_spaces: 0, spaces: 0, notes: 0 }]);
@@ -1527,7 +1527,7 @@ it.effect("undoing an update of a Quote puts its amount back", () =>
       put_back: [],
     });
     expect(
-      yield* sql`SELECT (SELECT count(*) FROM quotes) AS quotes,
+      yield* sql`SELECT (SELECT count(*) FROM project_quotes) AS quotes,
                         (SELECT count(*) FROM vendors) AS vendors`,
     ).toEqual([{ quotes: 0, vendors: 0 }]);
   }).pipe(Effect.provide(TestDatabase)),
@@ -1560,7 +1560,7 @@ The Project "Back fence" (id-0003) is used by ${by}.`,
       const WORK = 'the Work "Set the posts" (id-0008)';
       const NOTE = 'the Note "The HOA wants cedar." (id-0010)';
       expect(yield* undoing("id-0004")).toEqual(inUse(`${QUOTE}, ${WORK}, ${NOTE}`));
-      expect(yield* sql`SELECT title FROM projects`).toEqual([{ title: "Back fence" }]);
+      expect(yield* sql`SELECT title FROM property_projects`).toEqual([{ title: "Back fence" }]);
 
       // Each comes off the Project in turn, and then the Project can go.
       yield* undoing("id-0011");
@@ -1573,7 +1573,9 @@ The Project "Back fence" (id-0003) is used by ${by}.`,
       expect(yield* undoing("id-0004")).toMatchObject({
         taken_out: [{ type: "project", id: "id-0003", name: "Back fence" }],
       });
-      expect(yield* sql`SELECT count(*) AS projects FROM projects`).toEqual([{ projects: 0 }]);
+      expect(yield* sql`SELECT count(*) AS projects FROM property_projects`).toEqual([
+        { projects: 0 },
+      ]);
     }).pipe(Effect.provide(TestDatabase)),
 );
 
@@ -1594,7 +1596,7 @@ it.effect("an undo that would give a Quote back a Vendor another Quote has now i
       refused: `Nothing was undone, because a record would get back a name that another record has now. Rename the other record first, or undo the Change that made it:
 The Quote "Cedar Works for Back fence" (id-0006) would be called that again, and the Quote "Cedar Works for Back fence" (id-0010) has the name now.`,
     });
-    expect(yield* sql`SELECT id, vendor_id FROM quotes ORDER BY id`).toEqual([
+    expect(yield* sql`SELECT id, vendor_id FROM project_quotes ORDER BY id`).toEqual([
       { id: "id-0006", vendor_id: "id-0008" },
       { id: "id-0010", vendor_id: "id-0005" },
     ]);

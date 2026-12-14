@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import { noRecord } from "./tool.ts";
 
 /**
- * The statuses a Project can have, in the order of the CHECK list of the `projects` table, which
+ * The statuses a Project can have, in the order of the CHECK list of the `property_projects` table, which
  * a test holds it to. A new Project is open: still being planned or worked on. A save that takes
  * it from open to done or dropped closes it, and its `end_on` is then today unless the save gives
  * one. done and dropped can follow each other, and open can follow either. A Project that is
@@ -35,7 +35,7 @@ export const projectsById = Effect.fnUntraced(function* (ids: ReadonlyArray<stri
   const projects = yield* sql<Project>`
     SELECT project.id, project.title, project.status, project.property_id,
            property.name AS property
-      FROM projects AS project
+      FROM property_projects AS project
       JOIN properties AS property ON property.id = project.property_id
      WHERE project.id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
   return new Map(projects.map((project): [string, Project] => [project.id, project]));

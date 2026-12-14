@@ -77,7 +77,7 @@ export const reviewsFor = Effect.fnUntraced(function* (
     given.length === 0 || (visit === undefined && ids.length === 0)
       ? []
       : yield* sql<Existing>`
-    SELECT id, family_member_id, order_id, visit_id, rating, observations, repeat FROM reviews
+    SELECT id, family_member_id, order_id, visit_id, rating, observations, repeat FROM dining_reviews
      WHERE visit_id = ${visit ?? null}
         OR order_id IN (SELECT value FROM json_each(${JSON.stringify(orders)}))
         OR id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;

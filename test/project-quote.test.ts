@@ -43,8 +43,8 @@ const cleanUp = onDatabase(
                      json_extract(${SNAPSHOT}, '$.data.includes')) ${OURS})`,
   `DELETE FROM notes WHERE body ${OURS}`,
   `DELETE FROM work WHERE title ${OURS}`,
-  `DELETE FROM quotes WHERE json_extract(data, '$.includes') ${OURS}`,
-  `DELETE FROM projects WHERE title ${OURS}`,
+  `DELETE FROM project_quotes WHERE json_extract(data, '$.includes') ${OURS}`,
+  `DELETE FROM property_projects WHERE title ${OURS}`,
   `DELETE FROM spaces WHERE name ${OURS}`,
   `DELETE FROM vendors WHERE name ${OURS}`,
 );
@@ -56,10 +56,10 @@ const asClient = asClientWith(cleanUp);
 const counting = (call: Call) =>
   Effect.map(
     call("query", {
-      sql: `SELECT (SELECT count(*) FROM projects WHERE title ${OURS}) AS projects,
-                   (SELECT count(*) FROM project_spaces
-                     WHERE project_id IN (SELECT id FROM projects WHERE title ${OURS})) AS project_spaces,
-                   (SELECT count(*) FROM quotes
+      sql: `SELECT (SELECT count(*) FROM property_projects WHERE title ${OURS}) AS projects,
+                   (SELECT count(*) FROM property_project_spaces
+                     WHERE project_id IN (SELECT id FROM property_projects WHERE title ${OURS})) AS project_spaces,
+                   (SELECT count(*) FROM project_quotes
                      WHERE json_extract(data, '$.includes') ${OURS}) AS quotes,
                    (SELECT count(*) FROM spaces WHERE name ${OURS}) AS spaces,
                    (SELECT count(*) FROM vendors WHERE name ${OURS}) AS vendors,

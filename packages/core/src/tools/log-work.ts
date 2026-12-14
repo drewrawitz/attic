@@ -176,8 +176,8 @@ const workNow = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
     SELECT work.id, work.title, work.property_id,
            (SELECT count(*) FROM work_items WHERE work_id = work.id) AS item_count,
            work.project_id,
-           (SELECT title FROM projects WHERE id = work.project_id) AS project_title,
-           (SELECT title FROM schedules
+           (SELECT title FROM property_projects WHERE id = work.project_id) AS project_title,
+           (SELECT title FROM maintenance_schedules
              WHERE id = work.schedule_id AND property_id IS NOT NULL) AS property_schedule,
            (SELECT json_group_array(json_object('id', id, 'body', body))
               FROM (SELECT id, body FROM notes

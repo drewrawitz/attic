@@ -760,7 +760,7 @@ it.effect("a Project's total is null until one piece of its Work has a Cost", ()
     const sql = yield* SqlClient.SqlClient;
     yield* loadHousehold;
     yield* sql`
-      INSERT INTO projects (id, property_id, title)
+      INSERT INTO property_projects (id, property_id, title)
       VALUES ('project-fence', 'seed-property-maple', 'Back fence')`;
     expect(yield* getting("project", "project-fence")).toMatchObject({
       title: "Back fence",

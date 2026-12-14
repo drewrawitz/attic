@@ -60,7 +60,7 @@ it.effect("retries survive a new day and undo, but another meal gets another key
       change_id: first.change_id,
       orders: first.orders,
     });
-    expect(yield* sql`SELECT id FROM visits`).toEqual([]);
+    expect(yield* sql`SELECT id FROM dining_visits`).toEqual([]);
     const second = yield* call("log_visit", { ...meal, idempotency_key: "dinner" });
     expect(second.record).toMatchObject({ date: "2026-05-18" });
     expect(second.change_id).not.toBe(first.change_id);
@@ -118,10 +118,10 @@ it.effect("two callers that both saw an unused key get the same Order ids", () =
     });
     expect(result.orders).toEqual(
       yield* sql`
-      SELECT id, dish_id FROM orders WHERE visit_id = ${result.visit_id as string} ORDER BY id`,
+      SELECT id, dish_id FROM dining_orders WHERE visit_id = ${result.visit_id as string} ORDER BY id`,
     );
     expect(yield* sql`SELECT count(*) AS n FROM changes`).toEqual([{ n: 2 }]);
-    expect(yield* sql`SELECT count(*) AS n FROM orders`).toEqual([{ n: 4 }]);
+    expect(yield* sql`SELECT count(*) AS n FROM dining_orders`).toEqual([{ n: 4 }]);
   }).pipe(Effect.provide(TestDatabase)),
 );
 
@@ -145,7 +145,7 @@ it.effect("an undo before a correction's batch invalidates the plan and leaves t
       ],
     });
     expect(edit.refused).toBeUndefined();
-    const [review] = yield* sql`SELECT id FROM reviews`;
+    const [review] = yield* sql`SELECT id FROM dining_reviews`;
     const correct = (fields: object, change_id: unknown) =>
       call("log_visit", { id, ...fields }).pipe(
         Effect.provideService(AtomicBatch, {
@@ -163,14 +163,14 @@ it.effect("an undo before a correction's batch invalidates the plan and leaves t
       },
       edit.change_id,
     );
-    expect(yield* sql`SELECT name, dish_id FROM orders WHERE id = ${soup.id}`).toEqual([
+    expect(yield* sql`SELECT name, dish_id FROM dining_orders WHERE id = ${soup.id}`).toEqual([
       { name: "Soup", dish_id: soup.dish_id },
     ]);
-    expect(yield* sql`SELECT id FROM reviews`).toEqual([]);
+    expect(yield* sql`SELECT id FROM dining_reviews`).toEqual([]);
     expect(correction.refused).toContain("Try again");
     expect(yield* sql`SELECT id FROM changes WHERE idempotency_key = 'rating'`).toEqual([]);
     expect((yield* correct({ notes: "Too hot" }, first.change_id)).refused).toContain("Try again");
-    expect(yield* sql`SELECT id FROM visits`).toEqual([]);
+    expect(yield* sql`SELECT id FROM dining_visits`).toEqual([]);
     expect(yield* sql`SELECT count(*) AS n FROM changes`).toEqual([{ n: 5 }]);
   }).pipe(Effect.provide(TestDatabase)),
 );

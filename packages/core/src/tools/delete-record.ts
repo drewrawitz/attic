@@ -192,7 +192,7 @@ const GOING_TOO: Readonly<
   visit: {
     type: "order",
     select: `SELECT 'order' AS type, serving.id, ${nameOfRow(SHAPES.order, "serving")} AS name
-               FROM orders AS serving WHERE serving.visit_id = ?1`,
+               FROM dining_orders AS serving WHERE serving.visit_id = ?1`,
   },
   item: {
     type: "work",
@@ -275,7 +275,7 @@ interface WithSchedule extends Listed {
 const SCHEDULES_ON_GOING = `
   SELECT * FROM (
     SELECT going.type, going.id, going.name,
-           (SELECT count(*) FROM schedules AS schedule
+           (SELECT count(*) FROM maintenance_schedules AS schedule
              WHERE going.type = 'item' AND schedule.item_id = going.id) AS schedules
       FROM ${GOING} AS going)
    WHERE schedules > 0

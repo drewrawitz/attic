@@ -52,8 +52,8 @@ const quoteNow = Effect.fnUntraced(function* (id: string) {
   const [quote] = yield* sql<Existing>`
     SELECT quote.id, quote.project_id, project.title AS project_title,
            quote.vendor_id, vendor.name AS vendor_name
-      FROM quotes AS quote
-      JOIN projects AS project ON project.id = quote.project_id
+      FROM project_quotes AS quote
+      JOIN property_projects AS project ON project.id = quote.project_id
       JOIN vendors AS vendor ON vendor.id = quote.vendor_id
      WHERE quote.id = ${id}`;
   return quote === undefined ? yield* noRecord("quote", id) : quote;
@@ -63,7 +63,7 @@ const quoteNow = Effect.fnUntraced(function* (id: string) {
 const quoteFrom = Effect.fnUntraced(function* (projectId: string, vendorId: string) {
   const sql = yield* SqlClient.SqlClient;
   const [quote] = yield* sql<{ id: string }>`
-    SELECT id FROM quotes WHERE project_id = ${projectId} AND vendor_id = ${vendorId}`;
+    SELECT id FROM project_quotes WHERE project_id = ${projectId} AND vendor_id = ${vendorId}`;
   return quote;
 });
 

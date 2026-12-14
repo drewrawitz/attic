@@ -64,10 +64,10 @@ const latest = (source: "meals" | "personal") =>
   );
 
 const orderedBy = (order: string, person: string) =>
-  `EXISTS (SELECT 1 FROM order_members WHERE order_id = ${order} AND family_member_id = ${person})`;
+  `EXISTS (SELECT 1 FROM dining_order_members WHERE order_id = ${order} AND family_member_id = ${person})`;
 const tastedOrReviewedBy = (order: string, person: string) =>
-  `EXISTS (SELECT 1 FROM order_tasters WHERE order_id = ${order} AND family_member_id = ${person})
-   OR EXISTS (SELECT 1 FROM reviews WHERE order_id = ${order} AND family_member_id = ${person})`;
+  `EXISTS (SELECT 1 FROM dining_order_tasters WHERE order_id = ${order} AND family_member_id = ${person})
+   OR EXISTS (SELECT 1 FROM dining_reviews WHERE order_id = ${order} AND family_member_id = ${person})`;
 
 // ?1 is the branch, ?2 the Dish, ?3 the person for last_order (the User by default).
 // Only an explicit family_member (?4) narrows the page. With a Dish, the person has
@@ -75,19 +75,19 @@ const tastedOrReviewedBy = (order: string, person: string) =>
 const HISTORY = compact(`
   WITH meals AS (
     SELECT v.id, v.date, v.restaurant_id, r.name AS restaurant, r.address
-      FROM visits v JOIN restaurants r ON r.id = v.restaurant_id
+      FROM dining_visits v JOIN restaurants r ON r.id = v.restaurant_id
      WHERE ?1 IS NULL OR v.restaurant_id = ?1
   ), servings AS (
     SELECT o.id, o.visit_id, ${orderedBy("o.id", "?3")} AS ordered
-      FROM orders o WHERE ?2 IS NULL OR o.dish_id = ?2
+      FROM dining_orders o WHERE ?2 IS NULL OR o.dish_id = ?2
   ), personal AS (
     SELECT meals.*, ${jsonList("id", `SELECT id FROM servings WHERE visit_id = meals.id AND ordered ORDER BY id LIMIT ${MOST_ENTRIES + 1}`)} AS order_ids
       FROM meals WHERE id IN (SELECT visit_id FROM servings WHERE ordered)
   ), matching AS (
     SELECT id, date FROM meals
      WHERE (?2 IS NULL AND (?4 IS NULL
-            OR id IN (SELECT visit_id FROM visit_attendees WHERE family_member_id = ?4)
-            OR id IN (SELECT visit_id FROM reviews WHERE family_member_id = ?4)))
+            OR id IN (SELECT visit_id FROM dining_visit_attendees WHERE family_member_id = ?4)
+            OR id IN (SELECT visit_id FROM dining_reviews WHERE family_member_id = ?4)))
         OR id IN (SELECT s.visit_id FROM servings s
                    WHERE ?4 IS NULL OR s.ordered OR ${tastedOrReviewedBy("s.id", "?4")})
   )
@@ -99,21 +99,21 @@ const VISITS = compact(`
     "(?2 IS NULL OR serving.dish_id = ?2)",
     `?3 IS NOT NULL AND (${orderedBy("serving.id", "?3")} OR ${tastedOrReviewedBy("serving.id", "?3")})`,
   )}
-    FROM visits AS record JOIN restaurants AS branch ON branch.id = record.restaurant_id
+    FROM dining_visits AS record JOIN restaurants AS branch ON branch.id = record.restaurant_id
    WHERE record.id IN (SELECT value FROM json_each(?1)) ORDER BY record.date DESC, record.id`);
 
 // Only project dining facts. Include the person asked about even before their first meal.
 const FAMILY = compact(`
   WITH page AS (SELECT value FROM json_each(?1)),
-       plates AS (SELECT id FROM orders WHERE visit_id IN page AND (?2 IS NULL OR dish_id = ?2))
+       plates AS (SELECT id FROM dining_orders WHERE visit_id IN page AND (?2 IS NULL OR dish_id = ?2))
   SELECT max(rowid) AS latest, ${jsonRows(
     ["id", "name", "is_user", "dining"],
     `SELECT id, name, is_user, data -> 'dining' AS dining FROM family_members
       WHERE id = ?3 OR id IN (
-        SELECT family_member_id FROM visit_attendees WHERE visit_id IN page
-        UNION SELECT family_member_id FROM order_members WHERE order_id IN plates
-        UNION SELECT family_member_id FROM order_tasters WHERE order_id IN plates
-        UNION SELECT family_member_id FROM reviews WHERE visit_id IN page OR order_id IN plates
+        SELECT family_member_id FROM dining_visit_attendees WHERE visit_id IN page
+        UNION SELECT family_member_id FROM dining_order_members WHERE order_id IN plates
+        UNION SELECT family_member_id FROM dining_order_tasters WHERE order_id IN plates
+        UNION SELECT family_member_id FROM dining_reviews WHERE visit_id IN page OR order_id IN plates
       ) ORDER BY id = ?3 DESC, name LIMIT ${MOST_ENTRIES + 1}`,
     ["dining"],
   )} AS members FROM changes`);

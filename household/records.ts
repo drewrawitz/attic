@@ -305,7 +305,7 @@ const RECORDS: ReadonlyArray<readonly [table: string, rows: ReadonlyArray<Row>]>
   ],
   ["item_categories", [{ item_id: "seed-item-watch", category_id: "fitness" }]],
   [
-    "projects",
+    "property_projects",
     [
       {
         id: "seed-project-outdoor-lighting",
@@ -317,11 +317,11 @@ const RECORDS: ReadonlyArray<readonly [table: string, rows: ReadonlyArray<Row>]>
     ],
   ],
   [
-    "project_spaces",
+    "property_project_spaces",
     [{ project_id: "seed-project-outdoor-lighting", space_id: "seed-space-exterior" }],
   ],
   [
-    "quotes",
+    "project_quotes",
     [
       {
         id: "seed-quote-brightside",
@@ -342,7 +342,7 @@ const RECORDS: ReadonlyArray<readonly [table: string, rows: ReadonlyArray<Row>]>
     ],
   ],
   [
-    "schedules",
+    "maintenance_schedules",
     [
       {
         id: "seed-schedule-fridge-filter",
@@ -767,7 +767,7 @@ const RECORDS: ReadonlyArray<readonly [table: string, rows: ReadonlyArray<Row>]>
 // goes by the record it hangs off.
 const MARKED_BY: Readonly<Record<string, string>> = {
   item_categories: "item_id",
-  project_spaces: "project_id",
+  property_project_spaces: "project_id",
   work_items: "work_id",
   work_spaces: "work_id",
   document_links: "document_id",

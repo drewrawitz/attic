@@ -98,7 +98,7 @@ const schedules = (where: string) =>
     `SELECT schedule.*,
             (SELECT ${entry(WORK_FIELDS)}
                FROM (${workRows("work.schedule_id = schedule.id")} LIMIT 1)) AS last_work
-       FROM schedules AS schedule
+       FROM maintenance_schedules AS schedule
       WHERE ${where}
       ORDER BY schedule.next_due_on, schedule.title COLLATE NOCASE, schedule.id`,
   );
@@ -127,7 +127,7 @@ const reviews = (where: string) =>
     "reviews",
     ["id", "family_member_id", "family_member", "rating", "observations", "repeat"],
     `SELECT review.*, member.name AS family_member
-       FROM reviews AS review JOIN family_members AS member ON member.id = review.family_member_id
+       FROM dining_reviews AS review JOIN family_members AS member ON member.id = review.family_member_id
       WHERE ${where} ORDER BY member.name, review.id`,
   );
 
@@ -147,7 +147,7 @@ const projects = (where: string) =>
     "projects",
     ["id", "title", "status", "start_on", "end_on"],
     `SELECT project.id, project.title, project.status, project.start_on, project.end_on
-       FROM projects AS project
+       FROM property_projects AS project
       WHERE ${where}
       ORDER BY project.start_on DESC, project.title COLLATE NOCASE, project.id`,
   );
@@ -160,8 +160,8 @@ const quotes = (where: string, names: "vendor" | "project") =>
     ["id", names, `${names}_id`, "amount_cents", "quoted_on", "data"],
     `SELECT quote.id, quote.project_id, project.title AS project,
             quote.vendor_id, vendor.name AS vendor, quote.amount_cents, quote.quoted_on, quote.data
-       FROM quotes AS quote
-       JOIN projects AS project ON project.id = quote.project_id
+       FROM project_quotes AS quote
+       JOIN property_projects AS project ON project.id = quote.project_id
        JOIN vendors AS vendor ON vendor.id = quote.vendor_id
       WHERE ${where}
       ORDER BY quote.quoted_on DESC, vendor.name COLLATE NOCASE, quote.id`,
@@ -189,9 +189,9 @@ const ORDER_ROWS = `
   SELECT serving.*, dish.name AS dish,
          ${documents("order", "serving.id")},
          ${reviews("review.order_id = serving.id")},
-         ${familyMembers("ordered_by", "SELECT family_member_id FROM order_members WHERE order_id = serving.id")},
-         ${familyMembers("tasted_by", "SELECT family_member_id FROM order_tasters WHERE order_id = serving.id")}
-    FROM orders AS serving JOIN dishes AS dish ON dish.id = serving.dish_id`;
+         ${familyMembers("ordered_by", "SELECT family_member_id FROM dining_order_members WHERE order_id = serving.id")},
+         ${familyMembers("tasted_by", "SELECT family_member_id FROM dining_order_tasters WHERE order_id = serving.id")}
+    FROM dining_orders AS serving JOIN dishes AS dish ON dish.id = serving.dish_id`;
 
 // A page of dining history reads the same meal as get_record, without the Change log.
 // Filter by Dish and put personal matches first before limiting a long recap.
@@ -199,7 +199,7 @@ export const visitFields = (servings = "1", first?: string) => `
   record.id, record.date, record.kind, record.notes AS visit_notes, record.data,
   record.restaurant_id, branch.name AS restaurant, branch.address,
   ${documents("visit")},
-  ${familyMembers("attendees", "SELECT family_member_id FROM visit_attendees WHERE visit_id = record.id")},
+  ${familyMembers("attendees", "SELECT family_member_id FROM dining_visit_attendees WHERE visit_id = record.id")},
   ${reviews("review.visit_id = record.id")},
   ${list(
     "orders",
@@ -308,7 +308,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
            ${familyMembers("family_members", "SELECT family_member_id FROM space_family_members WHERE space_id = record.id")},
            ${items(`item.space_id = record.id AND ${notGone("item.status")}`)},
            ${work("work.id IN (SELECT work_id FROM work_spaces WHERE space_id = record.id)")},
-           ${projects("project.id IN (SELECT project_id FROM project_spaces WHERE space_id = record.id)")},
+           ${projects("project.id IN (SELECT project_id FROM property_project_spaces WHERE space_id = record.id)")},
            ${documents(type)},
            ${notes(onRecord(type))},
            ${changes(type)}
@@ -339,7 +339,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
            record.proceeds_cents, record.data,
            ${schedules("schedule.item_id = record.id")},
            ${work(`work.id IN (SELECT work_id FROM work_items WHERE item_id = record.id)
-                   OR work.schedule_id IN (SELECT id FROM schedules WHERE item_id = record.id)`)},
+                   OR work.schedule_id IN (SELECT id FROM maintenance_schedules WHERE item_id = record.id)`)},
            ${documents(type)},
            ${notes(onRecord(type))},
            ${changes(type)},
@@ -367,9 +367,9 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
            record.created_at, record.updated_at
       FROM work AS record
       LEFT JOIN properties AS property ON property.id = record.property_id
-      LEFT JOIN projects AS project ON project.id = record.project_id
+      LEFT JOIN property_projects AS project ON project.id = record.project_id
       LEFT JOIN vendors AS vendor ON vendor.id = record.vendor_id
-      LEFT JOIN schedules AS schedule ON schedule.id = record.schedule_id
+      LEFT JOIN maintenance_schedules AS schedule ON schedule.id = record.schedule_id
      WHERE record.id = ?1`,
 
   // A Project's total is the sum of the Costs of its Work, and null while none has a Cost: 0
@@ -378,7 +378,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
   project: (type) => `
     SELECT record.id, record.title, record.status, record.start_on, record.end_on,
            record.property_id, property.name AS property, record.data,
-           ${spaces("space.id IN (SELECT space_id FROM project_spaces WHERE project_id = record.id)")},
+           ${spaces("space.id IN (SELECT space_id FROM property_project_spaces WHERE project_id = record.id)")},
            ${quotes("quote.project_id = record.id", "vendor")},
            (SELECT sum(cost_cents) FROM work WHERE project_id = record.id) AS total_cost_cents,
            ${work("work.project_id = record.id")},
@@ -386,7 +386,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
            ${notes(onRecord(type))},
            ${PROJECT_CHANGES},
            record.created_at, record.updated_at
-      FROM projects AS record
+      FROM property_projects AS record
       JOIN properties AS property ON property.id = record.property_id
      WHERE record.id = ?1`,
 
@@ -429,7 +429,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
            record.data,
            ${work("work.schedule_id = record.id")},
            ${changes(type)}
-      FROM schedules AS record
+      FROM maintenance_schedules AS record
       LEFT JOIN properties AS property ON property.id = record.property_id
       LEFT JOIN items AS item ON item.id = record.item_id
      WHERE record.id = ?1`,
@@ -457,7 +457,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
            ${list(
              "visits",
              ["id", "date", "kind", "notes"],
-             `SELECT id, date, kind, notes FROM visits WHERE restaurant_id = record.id ORDER BY date DESC, id DESC`,
+             `SELECT id, date, kind, notes FROM dining_visits WHERE restaurant_id = record.id ORDER BY date DESC, id DESC`,
            )},
            ${changes(type)}, record.created_at, record.updated_at
       FROM restaurants AS record
@@ -480,24 +480,24 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
 
   visit: (type) => `
     SELECT ${visitFields()}, ${changes(type)}, record.created_at, record.updated_at
-      FROM visits AS record JOIN restaurants AS branch ON branch.id = record.restaurant_id
+      FROM dining_visits AS record JOIN restaurants AS branch ON branch.id = record.restaurant_id
      WHERE record.id = ?1`,
 
   order: (type) => `
     SELECT record.*, meal.date, meal.restaurant_id, branch.name AS restaurant, branch.address, ${changes(type)}
       FROM (${ORDER_ROWS}) AS record
-      JOIN visits AS meal ON meal.id = record.visit_id
+      JOIN dining_visits AS meal ON meal.id = record.visit_id
       JOIN restaurants AS branch ON branch.id = meal.restaurant_id
      WHERE record.id = ?1`,
 
   review: (type) => `
     SELECT record.*, member.name AS family_member, dish.name AS dish, meal.date,
            meal.restaurant_id, branch.name AS restaurant, branch.address, ${changes(type)}
-      FROM reviews AS record
+      FROM dining_reviews AS record
       JOIN family_members AS member ON member.id = record.family_member_id
-      LEFT JOIN orders AS serving ON serving.id = record.order_id
+      LEFT JOIN dining_orders AS serving ON serving.id = record.order_id
       LEFT JOIN dishes AS dish ON dish.id = serving.dish_id
-      JOIN visits AS meal ON meal.id = coalesce(record.visit_id, serving.visit_id)
+      JOIN dining_visits AS meal ON meal.id = coalesce(record.visit_id, serving.visit_id)
       JOIN restaurants AS branch ON branch.id = meal.restaurant_id
      WHERE record.id = ?1`,
 };

@@ -65,9 +65,9 @@ const counting = Effect.gen(function* () {
            (SELECT count(*) FROM vendors) AS vendors,
            (SELECT count(*) FROM spaces) AS spaces,
            (SELECT count(*) FROM categories) AS categories,
-           (SELECT count(*) FROM projects) AS projects,
-           (SELECT count(*) FROM project_spaces) AS project_spaces,
-           (SELECT count(*) FROM quotes) AS quotes,
+           (SELECT count(*) FROM property_projects) AS projects,
+           (SELECT count(*) FROM property_project_spaces) AS project_spaces,
+           (SELECT count(*) FROM project_quotes) AS quotes,
            (SELECT count(*) FROM notes) AS notes,
            (SELECT count(*) FROM changes) AS changes,
            (SELECT count(*) FROM change_records) AS change_records`;
@@ -796,7 +796,7 @@ const NO_SCHEDULE_YET =
 
 const schedulingOn = Effect.fnUntraced(function* (item: Listed, title: string) {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`INSERT INTO schedules (id, item_id, title, interval_days, next_due_on)
+  yield* sql`INSERT INTO maintenance_schedules (id, item_id, title, interval_days, next_due_on)
              VALUES (${`schedule-${title}`}, ${item.id}, ${title}, 90, '2026-12-01')`;
 });
 
@@ -832,9 +832,9 @@ const everyRow = Effect.gen(function* () {
     "vendors",
     "spaces",
     "categories",
-    "projects",
-    "project_spaces",
-    "quotes",
+    "property_projects",
+    "property_project_spaces",
+    "project_quotes",
     "notes",
     "documents",
     "document_links",

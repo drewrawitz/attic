@@ -49,7 +49,7 @@ const cleanUp = onDatabase(
                      json_extract(${SNAPSHOT}, '$.data.includes')) ${OURS})`,
   `DELETE FROM notes WHERE body ${OURS}`,
   `DELETE FROM work WHERE title ${OURS}`,
-  `DELETE FROM quotes WHERE json_extract(data, '$.includes') ${OURS}`,
+  `DELETE FROM project_quotes WHERE json_extract(data, '$.includes') ${OURS}`,
   `DELETE FROM items WHERE name ${OURS}`,
   `DELETE FROM vendors WHERE name ${OURS}`,
   `DELETE FROM categories WHERE name ${OURS}`,
@@ -69,7 +69,7 @@ const counting = (call: Call) =>
                    (SELECT count(*) FROM work_items
                      WHERE work_id IN (SELECT id FROM work WHERE title ${OURS})) AS work_items,
                    (SELECT count(*) FROM vendors WHERE name ${OURS}) AS vendors,
-                   (SELECT count(*) FROM quotes
+                   (SELECT count(*) FROM project_quotes
                      WHERE json_extract(data, '$.includes') ${OURS}) AS quotes,
                    (SELECT count(*) FROM categories WHERE name ${OURS}) AS categories,
                    (SELECT count(*) FROM notes WHERE body ${OURS}) AS notes`,

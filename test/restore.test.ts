@@ -163,7 +163,7 @@ test(
       yield* restore(old.path);
       const { result } = yield* Effect.promise(() =>
         callOnWorker(url!, token, "query", {
-          sql: "SELECT name, (SELECT count(*) FROM reviews) AS reviews FROM properties",
+          sql: "SELECT name, (SELECT count(*) FROM dining_reviews) AS reviews FROM properties",
         }),
       );
       expect(JSON.parse(result!.content[0].text).rows).toEqual([
@@ -220,7 +220,7 @@ test(
           { id: "d", name: "Soup", description: "With sourdough" },
         ]);
         expect(dishes.rows).not.toHaveProperty("0.price_cents");
-        const orders = await call("query", { sql: "SELECT * FROM orders" });
+        const orders = await call("query", { sql: "SELECT * FROM dining_orders" });
         expect(orders.rows).toMatchObject([{ id: "o", description }]);
         expect(orders.rows).not.toHaveProperty("0.price_cents");
         const visit = await call("get_record", { type: "visit", id: "v" });
@@ -253,9 +253,9 @@ test(
         Effect.orDie(
           onDatabase(
             "DELETE FROM changes WHERE id = 'correction' OR undoes = 'correction'",
-            "DELETE FROM reviews WHERE id = 'review'",
-            "DELETE FROM orders WHERE id = 'o'",
-            "DELETE FROM visits WHERE id = 'v'",
+            "DELETE FROM dining_reviews WHERE id = 'review'",
+            "DELETE FROM dining_orders WHERE id = 'o'",
+            "DELETE FROM dining_visits WHERE id = 'v'",
             "DELETE FROM dishes WHERE id = 'd'",
             "DELETE FROM restaurants WHERE id = 'r'",
             "DELETE FROM family_members WHERE id = 'm'",

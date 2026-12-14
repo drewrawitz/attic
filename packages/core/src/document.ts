@@ -153,7 +153,7 @@ export const attachmentName = (type: string, id: string) => {
   const names = ATTACHABLE.map((each) => {
     const name =
       each === "order"
-        ? `(SELECT coalesce(serving.name, dish.name) FROM orders AS serving
+        ? `(SELECT coalesce(serving.name, dish.name) FROM dining_orders AS serving
              JOIN dishes AS dish ON dish.id = serving.dish_id WHERE serving.id = ${id})`
         : nameInTable(each, id);
     return `WHEN '${each}' THEN ${name}`;
