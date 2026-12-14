@@ -4,18 +4,29 @@ import { formatRow, isObject, type JsonObject } from "../output.ts";
 import { compact, jsonList, jsonRows, rowsIn } from "../sql.ts";
 import { defineTool, optional, ToolError } from "../tool.ts";
 import {
+  ADVICE_EVENTS,
+  type AdviceSource,
+  adviceFor,
+  MATCHES,
+  PERFORMED,
+  RECOMMENDED,
+  recommendation,
+} from "../vehicle-advice.ts";
+import {
   MILEAGE_COLUMNS,
   MILEAGE_TABLES,
   mileageFrom,
   type MileageRow,
 } from "../vehicle-distance.ts";
-import { ON_VEHICLE } from "../vehicle-mileage.ts";
+import { ON_VEHICLE, VEHICLE_MILEAGE } from "../vehicle-mileage.ts";
 import { vehicleSlug, vehicleWith } from "../vehicle.ts";
 import { cutLists, MOST_ENTRIES } from "./get-record.ts";
 
 const REFERENCE = compact(`
   WITH ${MILEAGE_TABLES}
   SELECT ${MILEAGE_COLUMNS},
+         (SELECT json_group_object(fact, work_id) FROM vehicle_fact_sources WHERE item_id = ?1
+           AND fact IN (SELECT value FROM json_each(?3))) AS sources,
          ${jsonRows(
            ["id", "name"],
            `SELECT id, name FROM family_members
@@ -46,11 +57,13 @@ const DOCUMENTS = compact(`
 
 const PAGE = 5;
 
-// Older Work could use vehicle_service for unrelated data. Only read objects in
-// the performed list, never recommendations, descriptions or other keys as slugs.
-const PERFORMED = `FROM json_each(work.data, '$.vehicle_service.services') AS service
-                    WHERE typeof(service.key) = 'integer' AND service.type = 'object'
-                      AND json_type(service.value, '$.slug') = 'text'`;
+const WORK_DOCUMENTS = jsonRows(
+  ["id", "kind", "title"],
+  `SELECT d.id, d.kind, d.title FROM document_links AS link
+     JOIN documents AS d ON d.id = link.document_id
+    WHERE link.entity_type = 'work' AND link.entity_id = work.id
+    ORDER BY d.doc_date DESC, d.title COLLATE NOCASE, d.id LIMIT ${MOST_ENTRIES + 1}`,
+);
 
 // Count and sum before paging, with one row per Work id. As in dining history,
 // every date that could be latest is a prefix of the greatest ISO date. A year
@@ -65,7 +78,7 @@ const HISTORY = compact(`
            END AS purpose,
            mileage.shared, mileage.miles AS odometer_miles, mileage.issue AS mileage_issue
       FROM work JOIN mileage ON mileage.id = work.id
-     WHERE ?3 IS NULL OR EXISTS (SELECT 1 ${PERFORMED} AND service.value ->> 'slug' = ?3)
+     WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM ${PERFORMED} AND service.value ->> 'slug' = ?3)
   ), latest AS (
     SELECT id, date FROM matching
      WHERE date = substr((SELECT max(date) FROM matching), 1, length(date))
@@ -97,31 +110,39 @@ const HISTORY = compact(`
              "odometer_miles",
              "mileage_issue",
              "services",
+             "recommendations",
+             "registration_expires",
              "documents",
            ],
            `SELECT page.*, work.title, work.kind, work.vendor_id, vendor.name AS vendor,
-                   ${jsonRows(
-                     ["slug", "description"],
-                     `SELECT service.value ->> 'slug' AS slug,
-                             CASE WHEN json_type(service.value, '$.description') = 'text'
-                                  THEN service.value ->> 'description' END AS description
-                        ${PERFORMED} ORDER BY service.key LIMIT ${MOST_ENTRIES + 1}`,
-                   )} AS services,
-                   ${jsonRows(
-                     ["id", "kind", "title"],
-                     `SELECT d.id, d.kind, d.title FROM document_links AS link
-                        JOIN documents AS d ON d.id = link.document_id
-                       WHERE link.entity_type = 'work' AND link.entity_id = work.id
-                       ORDER BY d.doc_date DESC, d.title COLLATE NOCASE, d.id LIMIT ${MOST_ENTRIES + 1}`,
-                   )} AS documents
+                   ${jsonList("json(value)", `SELECT service.value FROM ${PERFORMED} ORDER BY service.key LIMIT ${MOST_ENTRIES + 1}`)} AS services,
+                   ${jsonList("json(value)", `SELECT tip.value FROM ${RECOMMENDED} ORDER BY tip.key LIMIT ${MOST_ENTRIES + 1}`)} AS recommendations,
+                   CASE WHEN json_type(work.data, '$.vehicle_service.registration_expires') = 'text'
+                        THEN work.data ->> '$.vehicle_service.registration_expires' END AS registration_expires,
+                   ${WORK_DOCUMENTS} AS documents
               FROM page JOIN work ON work.id = page.id LEFT JOIN vendors AS vendor ON vendor.id = work.vendor_id
              ORDER BY page.date DESC, page.id`,
-           ["services", "documents"],
+           ["services", "recommendations", "documents"],
          )} AS work
     FROM latest`);
 
 const historyRows = (json: string) =>
   rowsIn<JsonObject>(json).map((row) => formatRow({ ...row, shared: Boolean(row.shared) }));
+
+const PART_FIELDS = ["name", "brand", "model", "size", "part_number"];
+const performedService = ({ slug, description, installed_part, benefits }: JsonObject) =>
+  cutLists({
+    slug,
+    description: typeof description === "string" ? description : null,
+    ...(isObject(installed_part) && {
+      installed_part: selected(installed_part, ["slug", ...PART_FIELDS]),
+    }),
+    ...(Array.isArray(benefits) && {
+      benefits: benefits
+        .filter(isObject)
+        .map((entry) => selected(entry, ["service", "description"])),
+    }),
+  });
 
 const history = Effect.fnUntraced(function* (
   vehicle: string,
@@ -182,23 +203,108 @@ const history = Effect.fnUntraced(function* (
       undated_work_ids: rowsIn(row.undated_work_ids),
     },
     ...(service ? { service } : { totals: historyRows(row.totals) }),
-    work: historyRows(row.work).map(cutLists),
+    work: historyRows(row.work).map(
+      ({ services, recommendations, registration_expires, ...work }) =>
+        cutLists({
+          ...work,
+          services: (services as JsonObject[]).map(performedService),
+          ...((recommendations as JsonObject[]).length > 0 && {
+            recommendations: (recommendations as JsonObject[]).map(recommendation),
+          }),
+          ...(registration_expires !== null && { registration_expires }),
+        }),
+    ),
     ...(notes.length ? { note: notes.join(" ") } : {}),
+  };
+});
+
+// Page individual suggestions and current leads, not visits. The same Part
+// model can have entirely different terms on another invoice.
+const ADVICE = compact(`
+  WITH mileage AS (${VEHICLE_MILEAGE}), ${ADVICE_EVENTS},
+  entries AS (
+    SELECT work_id, date, shared, service, entry, 'recommendation' AS kind,
+           position, NULL AS benefit_index, NULL AS part_slug
+      FROM recommendations
+    UNION ALL
+    SELECT p.work_id, p.date, p.shared, benefit.value ->> 'service', benefit.value,
+           'benefit', p.position, benefit.key, p.entry ->> '$.installed_part.slug'
+      FROM performed p JOIN vehicle_fact_sources s ON s.item_id = ?1 AND s.work_id = p.work_id
+       AND s.fact = 'part:' || (p.entry ->> '$.installed_part.slug'), json_each(p.entry, '$.benefits') benefit
+     WHERE typeof(benefit.key) = 'integer' AND benefit.type = 'object'
+       AND json_type(benefit.value, '$.description') = 'text' AND json_type(benefit.value, '$.service') = 'text'
+  ), page AS (
+    SELECT * FROM entries WHERE ?2 IS NULL OR service = ?2
+     ORDER BY date DESC, work_id, kind, position, benefit_index LIMIT ${PAGE + 1} OFFSET ?3
+  )
+  SELECT page.work_id, page.date, page.shared, page.entry, page.kind, page.position,
+         page.benefit_index, page.part_slug, work.title, work.vendor_id, vendor.name AS vendor,
+         mileage.miles, mileage.issue, ${MATCHES} AS matches, ${WORK_DOCUMENTS} AS documents
+    FROM page JOIN work ON work.id = page.work_id JOIN mileage ON mileage.id = work.id
+    LEFT JOIN vendors AS vendor ON vendor.id = work.vendor_id
+   ORDER BY page.date DESC, page.work_id, page.kind, page.position, page.benefit_index`);
+
+const advice = Effect.fnUntraced(function* (vehicle: string, service?: string, offset = 0) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql.unsafe<
+    AdviceSource & {
+      kind: "recommendation" | "benefit";
+      work_id: string;
+      title: string;
+      vendor: string | null;
+      vendor_id: string | null;
+      position: number;
+      benefit_index: number | null;
+      part_slug: string | null;
+      entry: string;
+      documents: string;
+    }
+  >(ADVICE, [vehicle, service ?? null, offset]);
+  return {
+    service,
+    offset,
+    page_size: PAGE,
+    ...(rows.length > PAGE && { next_offset: offset + PAGE }),
+    advice: rows.slice(0, PAGE).map((row) => {
+      const { kind, work_id, title, date, vendor, vendor_id, position, part_slug, benefit_index } =
+        row;
+      const original = JSON.parse(row.entry) as JsonObject;
+      const evidence = {
+        kind,
+        work_id,
+        title,
+        date,
+        vendor,
+        vendor_id,
+        documents: rowsIn(row.documents),
+      };
+      if (kind === "benefit") {
+        return cutLists({
+          ...evidence,
+          ...selected(original, ["service", "description"]),
+          part_slug,
+          service_index: position,
+          benefit_index,
+        });
+      }
+      return cutLists({ ...evidence, recommendation_index: position, ...adviceFor(original, row) });
+    }),
+    note: "Benefits are recorded terms for current Parts. Confirm eligibility with the Vendor. For older terms or prose, check history, search and get_record on the original Work.",
   };
 });
 
 // Only show reference fields, not arbitrary identifiers or notes inside data.
 const scalar = (value: unknown) => (typeof value === "object" ? null : (value ?? null));
 const entries = (value: unknown) => (isObject(value) ? Object.entries(value) : []);
-const bySlug = (pairs: unknown, fields: string[]): JsonObject =>
+const selected = (fact: JsonObject, fields: string[]) =>
+  Object.fromEntries(
+    fields.filter((key) => Object.hasOwn(fact, key)).map((key) => [key, scalar(fact[key])]),
+  );
+const bySlug = (pairs: unknown, fields: string[]): Record<string, unknown> =>
   Object.fromEntries(
     (pairs as [string, unknown][]).map(([slug, fact]) => [
       slug,
-      isObject(fact)
-        ? Object.fromEntries(
-            fields.filter((key) => Object.hasOwn(fact, key)).map((key) => [key, scalar(fact[key])]),
-          )
-        : scalar(fact),
+      isObject(fact) ? selected(fact, fields) : scalar(fact),
     ]),
   );
 
@@ -207,7 +313,7 @@ const TIRE_SIZE = /\d{3}\s*\/\s*\d{2,3}\s*Z?R\s*\d{2}|\d{2}\s*x\s*\d{1,2}(?:\.\d
 
 export const getVehicle = defineTool({
   name: "get_vehicle",
-  description: `Recalls a vehicle's specifications, current Parts, registration expiry, Work history or Documents by Item id. Find the Belonging with search first. Filter by family_member for an owner and use include_gone for a sold vehicle. If several match, ask which one.
+  description: `Recalls a vehicle's specifications, current Parts, registration expiry, Work history, shop advice or Documents by Item id. Find the Belonging with search first. Filter by family_member for an owner and use include_gone for a sold vehicle. If several match, ask which one.
 
 Reference keeps vehicle_specs separate from installed parts. Report disagreements. A reported fact or installed Part is not a manufacturer's specification. If a fact is missing, research only on request, cite the source for this configuration and offer to save it. On approval use save_item with data.vehicle_specs keyed by slug, with value, source (text citation, not a record id), applies_to and checked_on when known.
 
@@ -215,24 +321,27 @@ History shows ${PAGE} pieces of Work per page, newest dates first, undated last.
 
 Reference and history show mileage.last across all Work. Report distance_miles only through its date. Check excluded readings with get_record. For distance today, ask for the dashboard reading only if needed. Subtract a sound baseline in conversation. Flag a reading below recorded mileage or unresolved conflicts instead of guessing. Never save the dashboard number or extrapolate.
 
+Advice shows ${PAGE} recommendations or current Part benefits per page. Matches show one example per outcome across all visits. Report declined separately. Only strictly later Work with the same service slug can satisfy or supersede advice. Compare a dashboard reading supplied in conversation with at_miles or the calculated threshold_miles. Keep any date condition separate. Never predict a date or repeat an interval.
+
 The documents section lists each file once with its links to the Item and its Work. An attachment alone does not prove purchase. Use get_document_link with the Document id to open it, or get_record for a full record.`,
   input: Schema.Struct({
     vehicle: Schema.String.annotate({ description: "The vehicle's Item id, not its name." }),
     section: optional(
-      Schema.Literals(["reference", "documents", "history"]).annotate({
-        description: "Reference (default), Documents on the Item and its Work, or Work history.",
+      Schema.Literals(["reference", "documents", "history", "advice"]).annotate({
+        description:
+          "Reference (default), Documents on the Item and its Work, Work history or shop advice.",
       }),
     ),
     service: optional(
       vehicleSlug.annotate({
         description:
-          "History only. Exact lowercase kebab-case slug of a performed service, such as tire-rotation. Returns whole visits. Omit for all Work including unstructured records.",
+          "Exact slug such as tire-rotation. History matches performed services and returns whole visits. Advice matches recommendation or benefit targets. Omit for unstructured Work or advice without a slug.",
       }),
     ),
     offset: optional(
       Schema.Finite.annotate({
         description:
-          "History only. Starts at 0. For the next page, pass next_offset with the same filters.",
+          "History or advice. Starts at 0. For the next page, pass next_offset with the same filters.",
       }).check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
     ),
     since_work: optional(
@@ -247,31 +356,44 @@ The documents section lists each file once with its links to the Item and its Wo
     Effect.gen(function* () {
       if (
         section !== "history" &&
-        (service !== undefined || offset !== undefined || since_work !== undefined)
+        (since_work !== undefined ||
+          (section !== "advice" && (service !== undefined || offset !== undefined)))
       ) {
         return yield* new ToolError({
-          message: "Use service, offset and since_work only with section: history.",
+          message:
+            "Use service and offset with history or advice. Use since_work only with history.",
         });
       }
       const { data, ...item } = yield* vehicleWith(vehicle);
       if (section === "history")
         return { ...item, ...(yield* history(item.id, service, offset, since_work)) };
+      if (section === "advice") return { ...item, ...(yield* advice(item.id, service, offset)) };
       const sql = yield* SqlClient.SqlClient;
       if (section === "documents") {
         const documents = yield* sql.unsafe<object>(DOCUMENTS, [item.id, item.name]);
         return cutLists({ ...item, documents: documents.map((row) => cutLists(formatRow(row))) });
       }
 
-      const [reference] = yield* sql.unsafe<MileageRow & { owners: string }>(REFERENCE, [
-        item.id,
-        null,
-      ]);
+      const partEntries = entries(data.parts);
+      const facts = [
+        "registration_expires",
+        ...partEntries.slice(0, MOST_ENTRIES).map(([slug]) => `part:${slug}`),
+      ];
+      const [reference] = yield* sql.unsafe<MileageRow & { owners: string; sources: string }>(
+        REFERENCE,
+        [item.id, null, JSON.stringify(facts)],
+      );
       const page = cutLists({
         owners: rowsIn(reference.owners),
         vehicle_specs: entries(data.vehicle_specs),
-        parts: entries(data.parts),
+        parts: partEntries,
       });
-      const parts = bySlug(page.parts, ["name", "brand", "model", "size", "part_number"]);
+      const parts = bySlug(page.parts, PART_FIELDS);
+      const sources = JSON.parse(reference.sources) as Record<string, string>;
+      for (const [slug, part] of Object.entries(parts)) {
+        const source = sources[`part:${slug}`];
+        if (source && isObject(part)) parts[slug] = { ...part, source_work_id: source };
+      }
       const warnings = Object.entries(parts).flatMap(([slug, part]) =>
         isObject(part) && typeof part.part_number === "string" && TIRE_SIZE.test(part.part_number)
           ? [
@@ -288,6 +410,7 @@ The documents section lists each file once with its links to the Item and its Wo
         year: scalar(data.year),
         trim: scalar(data.trim),
         registration_expires: scalar(data.registration_expires),
+        registration_expires_work_id: sources.registration_expires,
         vehicle_specs: bySlug(page.vehicle_specs, ["value", "source", "applies_to", "checked_on"]),
         parts,
         ...(warnings.length ? { warnings } : {}),

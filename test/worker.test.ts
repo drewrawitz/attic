@@ -300,6 +300,15 @@ test(
         additionalProperties: false,
         properties: {
           registration_expires: expect.any(Object),
+          recommendations: {
+            anyOf: [
+              {
+                maxItems: 50,
+                items: { required: ["description"], additionalProperties: false },
+              },
+              { type: "null" },
+            ],
+          },
           resolve_current: {
             anyOf: [
               {
@@ -317,6 +326,18 @@ test(
                   required: ["slug"],
                   additionalProperties: false,
                   properties: {
+                    benefits: {
+                      anyOf: [
+                        {
+                          maxItems: 50,
+                          items: {
+                            required: ["service", "description"],
+                            additionalProperties: false,
+                          },
+                        },
+                        { type: "null" },
+                      ],
+                    },
                     installed_part: {
                       anyOf: [
                         { required: ["slug", "name"], additionalProperties: false },

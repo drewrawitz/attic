@@ -20,7 +20,38 @@ To correct this vehicle's off-site Work, give its Work id too. Without an id, ev
 
 Give installed_part only for an installation, and registration_expires for a renewal. The Work date determines which facts become current on the Item in the same Change. If the dates or source cannot settle it, ask the User and retry with resolve_current for the listed facts. Never fill in historical Work from today's Parts.
 
+Keep suggestions and declined work in recommendations, separate from services performed. Record only the conditions the Vendor gave. Put benefits on the service that included them, even when the benefit covers a different service.
+
 Returns the Change id, the records saved, facts.current and facts.historical for installations and renewals, and the Work as get_record shows it.`;
+
+const wording = Schema.String.annotate({ description: "The Vendor's original wording." }).check(
+  Schema.isPattern(/\S/, { message: "Give the Vendor's wording." }),
+);
+const mileage = (description: string) =>
+  Schema.Finite.annotate({ description }).check(Schema.isGreaterThanOrEqualTo(0));
+
+const Recommendation = Schema.Struct({
+  description: wording,
+  service: optional(vehicleSlug.annotate({ description: "Match the performed slug when known." })),
+  next_due: optional(partialDate("Reported follow-up date.")),
+  at_miles: optional(mileage("Absolute odometer threshold, e.g. 53250.")),
+  in_miles: optional(mileage("Miles from this visit, even if its reading is unknown.")),
+  whichever_first: optional(Schema.Boolean),
+  declined: optional(Schema.Boolean),
+}).check(
+  Schema.makeFilter(({ at_miles, in_miles, whichever_first, next_due }) => {
+    if (at_miles !== undefined && in_miles !== undefined) {
+      return { path: ["in_miles"], issue: "Give at_miles or in_miles, not both." };
+    }
+    if (whichever_first && (!next_due || (at_miles === undefined && in_miles === undefined))) {
+      return {
+        path: ["whichever_first"],
+        issue: "Give both next_due and a mileage condition for whichever_first.",
+      };
+    }
+    return true;
+  }),
+);
 
 const Service = Schema.Struct({
   slug: vehicleSlug.annotate({
@@ -29,6 +60,14 @@ const Service = Schema.Struct({
   }),
   description: optional(
     Schema.String.annotate({ description: "Verbatim wording of this service." }),
+  ),
+  benefits: optional(
+    Schema.Array(Schema.Struct({ service: vehicleSlug, description: wording }))
+      .annotate({
+        description:
+          "Included terms, e.g. tire-rotation for the life of this set. Replaced with services.",
+      })
+      .check(Schema.isMaxLength(MOST_IN_ONE_CALL)),
   ),
   installed_part: optional(
     Schema.Struct({
@@ -99,6 +138,13 @@ export const logVehicleService = defineSave({
       }),
     ),
     services: optional(Services),
+    recommendations: optional(
+      Schema.Array(Recommendation)
+        .annotate({
+          description: `Up to ${MOST_IN_ONE_CALL} suggestions in order. Replaces all previous suggestions on this Work. Give [] to empty the list.`,
+        })
+        .check(Schema.isMaxLength(MOST_IN_ONE_CALL)),
+    ),
     registration_expires: optional(
       partialDate("Expiration granted by this paperwork, not the renewal date."),
     ),
@@ -111,10 +157,9 @@ export const logVehicleService = defineSave({
         .check(Schema.isMaxLength(MOST_IN_ONE_CALL)),
     ),
     odometer_miles: optional(
-      Schema.Finite.annotate({
-        description:
-          "Miles recorded at this visit, only with a date. Never infer mileage from the Item or routinely ask for it.",
-      }).check(Schema.isGreaterThanOrEqualTo(0)),
+      mileage(
+        "Miles recorded at this visit, only with a date. Never infer mileage from the Item or routinely ask for it.",
+      ),
     ),
     clear: optional(
       Schema.Array(
@@ -137,6 +182,7 @@ export const logVehicleService = defineSave({
         vehicle,
         purpose,
         services,
+        recommendations,
         odometer_miles,
         registration_expires,
         resolve_current,
@@ -172,6 +218,7 @@ export const logVehicleService = defineSave({
       const recap = definedColumns({
         purpose: purpose ?? (first ? "service" : undefined),
         services: services ?? (first ? [] : undefined),
+        recommendations,
         registration_expires: valueOrCleared(clear)("registration_expires", registration_expires),
       });
       const after = { ...prior, ...recap };

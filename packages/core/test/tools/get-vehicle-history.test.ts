@@ -280,7 +280,7 @@ it.effect("one page of Work and all its evidence take a fixed number of reads", 
 );
 
 it.effect(
-  "history alone accepts a performed slug, baseline Work id and nonnegative integer offset",
+  "history alone accepts a baseline Work id, even when advice uses the same service slug",
   () =>
     Effect.gen(function* () {
       yield* garage;
@@ -302,6 +302,9 @@ it.effect(
           ).toMatch(/service.*offset.*history/);
         }
       }
+      expect(
+        (yield* history({ section: "advice", service: "check", since_work: "check" })).refused,
+      ).toContain("since_work");
       expect((yield* history({ since_work: 10 })).refused).toContain("since_work");
       expect((yield* history({ current_miles: 24100 })).refused).toContain("current_miles");
       expect(yield* history({ service: null, offset: null, since_work: null })).toMatchObject({
