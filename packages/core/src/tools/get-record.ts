@@ -194,8 +194,8 @@ const ORDER_ROWS = `
     FROM orders AS serving JOIN dishes AS dish ON dish.id = serving.dish_id`;
 
 // A page of dining history reads the same meal as get_record, without the Change log.
-// Narrow the Orders before the list limit so a Dish can't fall off a long recap.
-export const visitFields = (servings = "1") => `
+// Filter by Dish and put personal matches first before limiting a long recap.
+export const visitFields = (servings = "1", first?: string) => `
   record.id, record.date, record.kind, record.notes AS visit_notes, record.data,
   record.restaurant_id, branch.name AS restaurant, branch.address,
   ${documents("visit")},
@@ -216,7 +216,8 @@ export const visitFields = (servings = "1") => `
       "reviews",
       "documents",
     ],
-    `${ORDER_ROWS} WHERE serving.visit_id = record.id AND ${servings} ORDER BY serving.id`,
+    `${ORDER_ROWS} WHERE serving.visit_id = record.id AND ${servings}
+       ORDER BY ${first ? `(${first}) DESC,` : ""} serving.id`,
   )}`;
 
 // Notes, newest first.

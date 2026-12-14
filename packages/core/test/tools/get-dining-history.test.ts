@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { SqlClient } from "effect/sql";
+import { SqlClient, Statement } from "effect/sql";
+import type { ToolServices } from "../../src/tool.ts";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
 import { getDiningHistory } from "../../src/tools/get-dining-history.ts";
 import { logVisit } from "../../src/tools/log-visit.ts";
@@ -49,6 +50,85 @@ it.effect("no menu entry, Family member or deleted meal implies a Visit", () =>
     expect(before.family_members).toEqual([
       { name: "Max", id: expect.any(String), is_user: 1, dining },
     ]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("dining keeps its JSON type and shows amounts in dollars, without other facts", () =>
+  Effect.gen(function* () {
+    yield* user;
+    for (const value of [false, "false", 3, [{ budget_cents: 275 }], null]) {
+      yield* callAsClient(saveFamilyMember, { name: "Max", data: { dining: value } });
+      expect((yield* history({})).family_members).toEqual([
+        {
+          name: "Max",
+          id: expect.any(String),
+          is_user: 1,
+          dining: Array.isArray(value) ? [{ budget: 2.75 }] : value,
+        },
+      ]);
+    }
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect(
+  "a correction between the last Order lookup and the meal details requires a fresh read",
+  () =>
+    Effect.gen(function* () {
+      yield* user;
+      const { record } = yield* meal("2025", { orders: [mine] });
+      const { id, orders } = record as { id: string; orders: { id: string }[] };
+      const services = yield* Effect.context<ToolServices>();
+      const correction = callAsClient(logVisit, {
+        id,
+        orders: [{ id: orders[0].id, ordered_by: [], tasted_by: ["I"] }],
+      }).pipe(
+        Effect.provide(services),
+        Effect.provideService(Statement.CurrentTransformer, undefined),
+      );
+      const interrupted = yield* history({ restaurant }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          statement.compile()[0].includes("FROM visits AS record")
+            ? Effect.as(correction, statement)
+            : Effect.succeed(statement),
+        ),
+      );
+      expect(interrupted.refused).toMatch(/Change.*try again/i);
+      expect(yield* history({ restaurant })).toMatchObject({
+        last_order: { candidates: [] },
+        visits: [{ orders: [{ ordered_by: [], tasted_by: [{ name: "Max" }] }] }],
+      });
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("a personal match stays visible past 50 servings of the same Dish", () =>
+  Effect.gen(function* () {
+    yield* user;
+    const { record } = yield* meal("2025", {
+      orders: Array.from({ length: 50 }, () => ({ name: "Tea" })),
+    });
+    const { id, orders } = record as { id: string; orders: { dish_id: string }[] };
+    const dish = orders[0].dish_id;
+    const extra = yield* callAsClient(logVisit, {
+      id,
+      orders: [
+        { dish, ordered_by: ["I"] },
+        { dish, tasted_by: ["I"] },
+        { dish, reviews: [{ family_member: "I", observations: "Smoky" }] },
+      ],
+    }).pipe(Effect.map(answer));
+    expect((extra.record as { orders: unknown[] }).orders).toEqual(orders);
+    for (const input of [{ family_member: "I" }, { family_member: "I", dish }]) {
+      const { visits } = yield* history(input);
+      const [visit] = visits as { orders: unknown[]; lists_cut: string }[];
+      expect(visit.lists_cut).toContain("orders");
+      expect(visit.orders).toHaveLength(50);
+      expect(visit.orders.slice(0, 3)).toMatchObject([
+        { ordered_by: [{ name: "Max" }] },
+        { tasted_by: [{ name: "Max" }] },
+        { reviews: [{ observations: "Smoky" }] },
+      ]);
+    }
+    expect((yield* history({ restaurant })).visits).toMatchObject([{ orders }]);
   }).pipe(Effect.provide(TestDatabase)),
 );
 

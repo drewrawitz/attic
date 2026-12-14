@@ -406,6 +406,23 @@ test(
       expect((yield* call("get_record", branch)).refused).toContain("no Restaurant");
       expect((yield* call("undo", { change_id: undone.change_id })).put_back).toHaveLength(102);
       expect(yield* call("get_record", visit)).toMatchObject({ notes, orders: record.orders });
+
+      const taster = made(
+        yield* call("save_family_member", {
+          name: "Testplate Lee",
+          data: { dining: false },
+        }),
+      );
+      yield* call("log_visit", { id: visit.id, orders: [{ dish: dish_id, tasted_by: [taster] }] });
+      const history = yield* call("get_dining_history", { family_member: taster });
+      expect(history).toMatchObject({
+        last_order: { family_member_id: taster, candidates: [] },
+        family_members: [{ id: taster, dining: false }, { id: kit }, { id: user }],
+        visits: [{ id: visit.id, lists_cut: expect.stringContaining("orders") }],
+      });
+      const [meal] = history.visits as { orders: Fields[] }[];
+      expect(meal.orders).toHaveLength(50);
+      expect(meal.orders[0]).toMatchObject({ dish_id, tasted_by: [{ id: taster }] });
     }),
   ),
 );

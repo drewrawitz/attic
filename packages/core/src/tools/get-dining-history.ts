@@ -63,6 +63,12 @@ const latest = (source: "meals" | "personal") =>
     ["order_ids"],
   );
 
+const orderedBy = (order: string, person: string) =>
+  `EXISTS (SELECT 1 FROM order_members WHERE order_id = ${order} AND family_member_id = ${person})`;
+const tastedOrReviewedBy = (order: string, person: string) =>
+  `EXISTS (SELECT 1 FROM order_tasters WHERE order_id = ${order} AND family_member_id = ${person})
+   OR EXISTS (SELECT 1 FROM reviews WHERE order_id = ${order} AND family_member_id = ${person})`;
+
 // ?1 is the branch, ?2 the Dish, ?3 the person for last_order (the User by default).
 // Only an explicit family_member (?4) narrows the page. With a Dish, the person has
 // to be linked to that serving, not just present at the same meal.
@@ -72,8 +78,7 @@ const HISTORY = compact(`
       FROM visits v JOIN restaurants r ON r.id = v.restaurant_id
      WHERE ?1 IS NULL OR v.restaurant_id = ?1
   ), servings AS (
-    SELECT o.id, o.visit_id,
-           EXISTS (SELECT 1 FROM order_members WHERE order_id = o.id AND family_member_id = ?3) AS ordered
+    SELECT o.id, o.visit_id, ${orderedBy("o.id", "?3")} AS ordered
       FROM orders o WHERE ?2 IS NULL OR o.dish_id = ?2
   ), personal AS (
     SELECT meals.*, ${jsonList("id", `SELECT id FROM servings WHERE visit_id = meals.id AND ordered ORDER BY id LIMIT ${MOST_ENTRIES + 1}`)} AS order_ids
@@ -83,15 +88,17 @@ const HISTORY = compact(`
      WHERE (?2 IS NULL AND (?4 IS NULL
             OR id IN (SELECT visit_id FROM visit_attendees WHERE family_member_id = ?4)
             OR id IN (SELECT visit_id FROM reviews WHERE family_member_id = ?4)))
-        OR id IN (SELECT s.visit_id FROM servings s WHERE ?4 IS NULL OR s.ordered
-            OR EXISTS (SELECT 1 FROM order_tasters WHERE order_id = s.id AND family_member_id = ?4)
-            OR EXISTS (SELECT 1 FROM reviews WHERE order_id = s.id AND family_member_id = ?4))
+        OR id IN (SELECT s.visit_id FROM servings s
+                   WHERE ?4 IS NULL OR s.ordered OR ${tastedOrReviewedBy("s.id", "?4")})
   )
   SELECT ${latest("meals")} AS last_visit, ${latest("personal")} AS last_order,
          ${jsonList("id", `SELECT id FROM matching ORDER BY date DESC, id LIMIT ${PAGE + 1} OFFSET ?5`)} AS page`);
 
 const VISITS = compact(`
-  SELECT ${visitFields("(?2 IS NULL OR serving.dish_id = ?2)")}
+  SELECT ${visitFields(
+    "(?2 IS NULL OR serving.dish_id = ?2)",
+    `?3 IS NOT NULL AND (${orderedBy("serving.id", "?3")} OR ${tastedOrReviewedBy("serving.id", "?3")})`,
+  )}
     FROM visits AS record JOIN restaurants AS branch ON branch.id = record.restaurant_id
    WHERE record.id IN (SELECT value FROM json_each(?1)) ORDER BY record.date DESC, record.id`);
 
@@ -99,13 +106,17 @@ const VISITS = compact(`
 const FAMILY = compact(`
   WITH page AS (SELECT value FROM json_each(?1)),
        plates AS (SELECT id FROM orders WHERE visit_id IN page AND (?2 IS NULL OR dish_id = ?2))
-  SELECT id, name, is_user, data -> 'dining' AS dining FROM family_members
-   WHERE id = ?3 OR id IN (
-     SELECT family_member_id FROM visit_attendees WHERE visit_id IN page
-     UNION SELECT family_member_id FROM order_members WHERE order_id IN plates
-     UNION SELECT family_member_id FROM order_tasters WHERE order_id IN plates
-     UNION SELECT family_member_id FROM reviews WHERE visit_id IN page OR order_id IN plates
-   ) ORDER BY id = ?3 DESC, name LIMIT ${MOST_ENTRIES + 1}`);
+  SELECT max(rowid) AS latest, ${jsonRows(
+    ["id", "name", "is_user", "dining"],
+    `SELECT id, name, is_user, data -> 'dining' AS dining FROM family_members
+      WHERE id = ?3 OR id IN (
+        SELECT family_member_id FROM visit_attendees WHERE visit_id IN page
+        UNION SELECT family_member_id FROM order_members WHERE order_id IN plates
+        UNION SELECT family_member_id FROM order_tasters WHERE order_id IN plates
+        UNION SELECT family_member_id FROM reviews WHERE visit_id IN page OR order_id IN plates
+      ) ORDER BY id = ?3 DESC, name LIMIT ${MOST_ENTRIES + 1}`,
+    ["dining"],
+  )} AS members FROM changes`);
 
 const last = (json: string) => {
   const candidates = rowsIn<JsonObject>(json);
@@ -143,30 +154,36 @@ Each Visit has its own notes and overall Reviews. Quote next-time remarks with t
   run: ({ restaurant, family_member, dish, offset = 0 }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      // Every write appends a Change. Compare with the final read so a correction
+      // cannot leave last_order and the Orders on the page disagreeing.
+      const [before] = yield* sql<{
+        latest: number | null;
+      }>`SELECT max(rowid) AS latest FROM changes`;
       const branch = yield* branchFor(restaurant, dish);
       const person =
         family_member === undefined
           ? (yield* sql<{ id: string }>`SELECT id FROM family_members WHERE is_user = 1`)[0]
           : yield* (yield* familyFor([family_member], "id or first person")).member(family_member);
+      const selected = family_member === undefined ? null : person!.id;
       const [history] = yield* sql.unsafe<{ last_visit: string; last_order: string; page: string }>(
         HISTORY,
-        [
-          branch?.id ?? null,
-          dish ?? null,
-          person?.id ?? null,
-          family_member === undefined ? null : person!.id,
-          offset,
-        ],
+        [branch?.id ?? null, dish ?? null, person?.id ?? null, selected, offset],
       );
       const page = rowsIn<string>(history.page);
       const ids = JSON.stringify(page.slice(0, PAGE));
-      const visits = yield* sql.unsafe<object>(VISITS, [ids, dish ?? null]);
-      const family = yield* sql.unsafe<{
-        id: string;
-        name: string;
-        is_user: 1 | null;
-        dining: string | null;
-      }>(FAMILY, [ids, dish ?? null, person?.id ?? null]);
+      const visits = yield* sql.unsafe<object>(VISITS, [ids, dish ?? null, selected]);
+      const [after] = yield* sql.unsafe<{ latest: number | null; members: string }>(FAMILY, [
+        ids,
+        dish ?? null,
+        person?.id ?? null,
+      ]);
+      if (before.latest !== after.latest) {
+        return yield* new ToolError({
+          message:
+            "A Change was recorded while reading dining history. Try again with the same filters.",
+        });
+      }
+      const family = formatJson(after.members) as JsonObject[];
       const last_visit = last(history.last_visit);
       const notes = [];
       if (!last_visit.candidates.length) notes.push("There are no recorded Visits.");
@@ -178,10 +195,7 @@ Each Visit has its own notes and overall Reviews. Quote next-time remarks with t
         restaurant: branch,
         last_visit,
         last_order: person ? { family_member_id: person.id, ...last(history.last_order) } : null,
-        family_members: family.slice(0, MOST_ENTRIES).map(({ dining, ...member }) => ({
-          ...member,
-          dining: dining === null ? null : formatJson(dining),
-        })),
+        family_members: family.slice(0, MOST_ENTRIES),
         visits: visits.map(formatVisit),
         ...(page.length > PAGE ? { next_offset: offset + PAGE } : {}),
         ...(notes.length ? { note: notes.join(" ") } : {}),
