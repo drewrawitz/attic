@@ -12,7 +12,7 @@ import {
 } from "./support/household.ts";
 import { mcp } from "./support/mcp-client.ts";
 
-// What `save_project` and `save_quote` do is tested on Node SQLite, in packages/core. In the
+// What `save_property_project` and `save_project_quote` do is tested on Node SQLite, in packages/core. In the
 // Worker a save is one D1 batch, and a Project's Spaces are read into its Change by a statement
 // inside that batch. A Quote has no column to be named by, so `undo` reads its name with two
 // lookups inside the one statement it reads what blocks it with, and `get_record` finds a
@@ -79,7 +79,7 @@ const NONE = {
 };
 
 test(
-  "a signed-in client is told what save_project and save_quote take",
+  "a signed-in client is told what save_property_project and save_project_quote take",
   Effect.gen(function* () {
     const { url, token } = yield* householdClient;
     const { message } = yield* Effect.promise(() => mcp(url, { method: "tools/list" }, token));
@@ -109,7 +109,7 @@ test(
         annotations: { readOnlyHint: false, destructiveHint: false },
       });
 
-    expect(tool("save_project")).toEqual(
+    expect(tool("save_property_project")).toEqual(
       taking({
         id: text,
         title: text,
@@ -123,7 +123,7 @@ test(
         clear: cleared(["start_on", "end_on"]),
       }),
     );
-    expect(tool("save_quote")).toEqual(
+    expect(tool("save_project_quote")).toEqual(
       taking({
         id: text,
         project: text,
@@ -146,7 +146,7 @@ test(
       "Nothing moves or is copied",
       "What the Project is for goes in `data.goal`.",
     ]) {
-      expect(tool("save_project")?.description, said).toContain(said);
+      expect(tool("save_property_project")?.description, said).toContain(said);
     }
     for (const said of [
       "what one Vendor said a Project would cost",
@@ -158,7 +158,7 @@ test(
       "get_record takes no Quote, because a Quote comes back with its Project.",
       "A reply names it by its Vendor and its Project",
     ]) {
-      expect(tool("save_quote")?.description, said).toContain(said);
+      expect(tool("save_project_quote")?.description, said).toContain(said);
     }
     // And what the tools beside them say of a Project and a Quote.
     expect(tool("log_work")?.description).toContain(
@@ -175,7 +175,7 @@ test(
   asClient((call) =>
     Effect.gen(function* () {
       // The Space is made on first use, and the Note is written in the same Change.
-      const saved = yield* call("save_project", {
+      const saved = yield* call("save_property_project", {
         title: PROJECT,
         start_on: "2026-09",
         spaces: [CORNER, "exterior"],
@@ -195,7 +195,7 @@ test(
       });
 
       // Each Quote makes its Vendor on first use, and comes back with the Project.
-      const first = yield* call("save_quote", {
+      const first = yield* call("save_project_quote", {
         project: project.id,
         vendor: TIMBER,
         amount: 6400.5,
@@ -207,7 +207,7 @@ test(
         { type: "vendor", id: expect.stringMatching(ULID), name: TIMBER },
         { type: "quote", id: expect.stringMatching(ULID), name: `${TIMBER} for ${PROJECT}` },
       ]);
-      const second = yield* call("save_quote", {
+      const second = yield* call("save_project_quote", {
         project: project.id,
         vendor: DECKS,
         amount: 5800,
@@ -216,7 +216,7 @@ test(
       });
       const [decks, decksQuote] = second.created as [Listed, Listed];
       // A revised Quote takes the place of the old one, whatever the case of the Vendor's name.
-      const revised = yield* call("save_quote", {
+      const revised = yield* call("save_project_quote", {
         project: project.id,
         vendor: DECKS.toUpperCase(),
         amount: 5650,
@@ -304,25 +304,25 @@ test(
         // The Project's own has its Spaces by id, as the batch read them.
         changes: [
           {
-            ...change(revised.change_id, "save_quote"),
+            ...change(revised.change_id, "save_project_quote"),
             quote_id: decksQuote.id,
             before: quoted(decksQuote.id, decks, 5800, "2026-09"),
             after: quoted(decksQuote.id, decks, 5650, "2026-09"),
           },
           {
-            ...change(second.change_id, "save_quote"),
+            ...change(second.change_id, "save_project_quote"),
             quote_id: decksQuote.id,
             before: null,
             after: quoted(decksQuote.id, decks, 5800, "2026-09"),
           },
           {
-            ...change(first.change_id, "save_quote"),
+            ...change(first.change_id, "save_project_quote"),
             quote_id: timberQuote.id,
             before: null,
             after: quoted(timberQuote.id, timber, 6400.5, "2026-09-12"),
           },
           {
-            ...change(saved.change_id, "save_project"),
+            ...change(saved.change_id, "save_property_project"),
             quote_id: null,
             before: null,
             after: { ...stored, spaces: [corner.id, "seed-space-exterior"].sort() },

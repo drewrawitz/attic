@@ -6,11 +6,12 @@ import { AtomicBatch } from "../src/write.ts";
 import { answer, callAsClient, readingLog, todayIs, UNEXPECTED } from "./call.ts";
 import { TestDatabase } from "./TestDatabase.ts";
 
-const call = (name: string, input: object) =>
-  callAsClient(
-    tools.find((tool) => tool.name === name)!,
-    input,
-  ).pipe(Effect.map(answer));
+// callTool records the supplied name on the Change. Simulate a previous Worker
+// without registering an old tool or rewriting a Change after the fact.
+const call = (name: string, input: object, recordedAs = name) => {
+  const tool = tools.find((tool) => tool.name === name)!;
+  return callAsClient({ ...tool, name: recordedAs }, input).pipe(Effect.map(answer));
+};
 
 const meal = {
   restaurant: { name: "Fork and Kite", address: "West Plaza" },
@@ -18,50 +19,74 @@ const meal = {
   idempotency_key: "lunch",
 };
 
+const twice = Effect.fnUntraced(function* (name: string, fields: object, recordedAs = name) {
+  const input = { ...fields, idempotency_key: recordedAs };
+  const first = yield* call(name, input, recordedAs);
+  expect(first.refused, name).toBeUndefined();
+  const { record, project, ...receipt } = first;
+  const replay = yield* call(name, input);
+  expect(replay).toMatchObject({ ...receipt, replayed: true });
+  if (project) expect(replay.project_id).toBe((project as { id: string }).id);
+  return (record ?? project) as { id: string; restaurant_id: string };
+});
+
 it.effect("each save returns its original Change on retry, including Notes and whole lists", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const twice = Effect.fnUntraced(function* (name: string, fields: object) {
-      const input = { ...fields, idempotency_key: name };
-      const first = yield* call(name, input);
-      expect(first.refused, name).toBeUndefined();
-      const { record, project, ...receipt } = first;
-      const replay = yield* call(name, input);
-      expect(replay).toMatchObject({ ...receipt, replayed: true });
-      if (project) expect(replay.project_id).toBe((project as { id: string }).id);
-      return (record ?? project) as { id: string; restaurant_id: string };
-    });
     yield* twice("save_property", { name: "Hill Road" });
     yield* twice("save_space", { name: "Kitchen" });
-    yield* twice("save_category", { id: "cups", name: "Cups" });
+    yield* twice("save_item_category", { id: "cups", name: "Cups" });
     yield* twice("save_vendor", { name: "Sparrow", note: "Cash only" });
     yield* twice("add_note", { body: "Painted in April" });
     yield* twice("save_item", { items: [{ name: "Mug" }, { name: "Kettle" }] });
     yield* twice("log_work", { work: [{ kind: "repair", title: "Fixed the tap" }] });
-    const project = yield* twice("save_project", { title: "Lighting" });
-    yield* twice("save_quote", { project: project.id, vendor: "Sparrow", amount: 12 });
+    const project = yield* twice("save_property_project", { title: "Lighting" });
+    yield* twice("save_project_quote", { project: project.id, vendor: "Sparrow", amount: 12 });
     yield* twice("save_family_member", { name: "Kit" });
-    const visit = yield* twice("log_visit", meal);
+    const visit = yield* twice("log_dining_visit", meal);
     yield* twice("save_restaurant", { id: visit.restaurant_id, name: "Fork" });
     yield* twice("save_dish", { restaurant: visit.restaurant_id, name: "Bread" });
     expect(yield* sql`SELECT count(*) AS n FROM changes`).toEqual([{ n: 13 }]);
   }).pipe(Effect.provide(TestDatabase)),
 );
 
+it.effect("only the replacement tool can replay an old save with the same checked input", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* call("save_property", { name: "Hill Road" });
+    const project = yield* twice("save_property_project", { title: "Lighting" }, "save_project");
+    yield* twice("save_project_quote", { project: project.id, vendor: "Sparrow" }, "save_quote");
+    yield* twice("log_dining_visit", meal, "log_visit");
+    const category = { id: "cups", name: "Cups", idempotency_key: "save_category" };
+    yield* twice("save_item_category", category, "save_category");
+    expect((yield* call("save_vendor", category)).refused).toContain("save_item_category");
+    expect((yield* call("save_item_category", { ...category, name: "Mugs" })).refused).toContain(
+      "save_item_category",
+    );
+    expect(yield* sql`SELECT tool FROM changes ORDER BY rowid`).toEqual([
+      { tool: "save_property" },
+      { tool: "save_project" },
+      { tool: "save_quote" },
+      { tool: "log_visit" },
+      { tool: "save_category" },
+    ]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
 it.effect("retries survive a new day and undo, but another meal gets another key", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const first = yield* call("log_visit", meal);
+    const first = yield* call("log_dining_visit", meal);
     expect(first.orders).toHaveLength(2);
     yield* todayIs("2026-05-18");
     expect((yield* call("undo", { change_id: first.change_id })).refused).toBeUndefined();
-    expect(yield* call("log_visit", meal)).toMatchObject({
+    expect(yield* call("log_dining_visit", meal)).toMatchObject({
       replayed: true,
       change_id: first.change_id,
       orders: first.orders,
     });
     expect(yield* sql`SELECT id FROM dining_visits`).toEqual([]);
-    const second = yield* call("log_visit", { ...meal, idempotency_key: "dinner" });
+    const second = yield* call("log_dining_visit", { ...meal, idempotency_key: "dinner" });
     expect(second.record).toMatchObject({ date: "2026-05-18" });
     expect(second.change_id).not.toBe(first.change_id);
   }).pipe(Effect.provide(TestDatabase)),
@@ -72,9 +97,13 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const input = { ...meal, data: { a: 1, b: { c: null, d: 2 } } };
-      const first = yield* call("log_visit", input);
+      const first = yield* call("log_dining_visit", input);
       expect(
-        yield* call("log_visit", { ...meal, notes: null, data: { b: { d: 2, c: null }, a: 1 } }),
+        yield* call("log_dining_visit", {
+          ...meal,
+          notes: null,
+          data: { b: { d: 2, c: null }, a: 1 },
+        }),
       ).toMatchObject({
         replayed: true,
         change_id: first.change_id,
@@ -83,15 +112,15 @@ it.effect(
         { data: { a: 1, b: { d: 2 } } },
         { orders: [...meal.orders].reverse() },
       ]) {
-        expect((yield* call("log_visit", { ...input, ...changed })).refused).toContain(
+        expect((yield* call("log_dining_visit", { ...input, ...changed })).refused).toContain(
           "idempotency_key",
         );
       }
       expect(
         (yield* call("save_vendor", { name: "Fork", idempotency_key: "lunch" })).refused,
-      ).toContain("log_visit");
+      ).toContain("log_dining_visit");
       for (const idempotency_key of ["   ", "a".repeat(129)]) {
-        expect((yield* call("log_visit", { ...meal, idempotency_key })).refused).toContain(
+        expect((yield* call("log_dining_visit", { ...meal, idempotency_key })).refused).toContain(
           "idempotency_key",
         );
       }
@@ -103,9 +132,11 @@ it.effect("two callers that both saw an unused key get the same Order ids", () =
     const sql = yield* SqlClient.SqlClient;
     const batch = yield* AtomicBatch;
     // The Restaurant and Dishes exist. No name constraint can prevent a duplicate meal.
-    yield* call("log_visit", { ...meal, idempotency_key: null });
-    const save = call("log_visit", meal);
-    const winner = save.pipe(Effect.provideService(AtomicBatch, batch));
+    yield* call("log_dining_visit", { ...meal, idempotency_key: null });
+    const save = call("log_dining_visit", meal);
+    const winner = call("log_dining_visit", meal, "log_visit").pipe(
+      Effect.provideService(AtomicBatch, batch),
+    );
     const result = yield* save.pipe(
       Effect.provideService(AtomicBatch, {
         run: (statements) => Effect.andThen(winner, batch.run(statements)),
@@ -130,10 +161,10 @@ it.effect("an undo before a correction's batch invalidates the plan and leaves t
     const sql = yield* SqlClient.SqlClient;
     const batch = yield* AtomicBatch;
     const member = yield* call("save_family_member", { name: "Kit" });
-    const first = yield* call("log_visit", meal);
+    const first = yield* call("log_dining_visit", meal);
     const id = (first.record as { id: string }).id;
     const [soup, tea] = first.orders as { id: string; dish_id: string }[];
-    const edit = yield* call("log_visit", {
+    const edit = yield* call("log_dining_visit", {
       id,
       orders: [
         {
@@ -147,7 +178,7 @@ it.effect("an undo before a correction's batch invalidates the plan and leaves t
     expect(edit.refused).toBeUndefined();
     const [review] = yield* sql`SELECT id FROM dining_reviews`;
     const correct = (fields: object, change_id: unknown) =>
-      call("log_visit", { id, ...fields }).pipe(
+      call("log_dining_visit", { id, ...fields }).pipe(
         Effect.provideService(AtomicBatch, {
           run: (statements) =>
             Effect.andThen(

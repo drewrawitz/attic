@@ -35,7 +35,7 @@ A shell client with the originals can POST one file at a time to the link: the b
 
 The link works for ${SIGNED_FOR_MINUTES} minutes. Nothing is saved until a file arrives: the Document is made then, as one Change, and a Vendor that is not there yet is made with it. The same file sent twice is stored once, and its Document is attached to the records of both. What the second call says that the Document does not say yet, such as its \`text\`, is filled in, and nothing it says already is changed.
 
-\`attach_to\` names each existing record by type and id. After log_visit, attach a plate photo to its Order and a menu page to every Order it shows. Use a Dish for a menu entry without an Order. Attach general photos and any Receipt to the Visit. For dining alone, omit \`property\`, \`vendor\` and \`total\`.
+\`attach_to\` names each existing record by type and id. After log_dining_visit, attach a plate photo to its Order and a menu page to every Order it shows. Use a Dish for a menu entry without an Order. Attach general photos and any Receipt to the Visit. For dining alone, omit \`property\`, \`vendor\` and \`total\`.
 
 A household Document is at the Property given, or at the one Current property. When there is not exactly one Current property, a Document attached to a record is at no Property, and one attached to nothing has to say which.
 

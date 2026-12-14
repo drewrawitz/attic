@@ -2,12 +2,12 @@ import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { getSchema } from "../../src/tools/get-schema.ts";
-import { saveCategory } from "../../src/tools/save-category.ts";
+import { saveItemCategory } from "../../src/tools/save-item-category.ts";
 import { answer, call, callAsClient } from "../call.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
 // A save the way a client sends one: checked against the tool's input first.
-const saving = (input: unknown) => callAsClient(saveCategory, input).pipe(Effect.map(answer));
+const saving = (input: unknown) => callAsClient(saveItemCategory, input).pipe(Effect.map(answer));
 
 // A Category as get_schema shows it in its tree.
 interface Shown {
@@ -76,7 +76,7 @@ const TOP_LEVEL = [
 // The starter Categories have `tools`, and `power-tools` under it. A Category's id is the
 // client's to choose, so the only id a save takes is the one for its Change.
 it.effect(
-  "save_category adds a child under a parent, and get_schema shows it there with what it expects",
+  "save_item_category adds a child under a parent, and get_schema shows it there with what it expects",
   () =>
     Effect.gen(function* () {
       const before = yield* counting;
@@ -118,7 +118,7 @@ it.effect(
       });
       expect(yield* changed("id-0001")).toEqual([
         {
-          tool: "save_category",
+          tool: "save_item_category",
           entity_type: "category",
           entity_id: "hand-tools",
           before: null,
@@ -191,7 +191,7 @@ it.effect("a parent that is not there is refused, with the closest matches by id
 
     expect(yield* saving({ id: "hand-tools", name: "Hand tools", parent: "tool" })).toEqual({
       refused:
-        'There is no Category "tool". The closest are: tools (Tools), power-tools (Power tools). get_schema lists every Category, and save_category adds one.',
+        'There is no Category "tool". The closest are: tools (Tools), power-tools (Power tools). get_schema lists every Category, and save_item_category adds one.',
     });
     // A name is not an id, but it is how the Category is found.
     expect(
@@ -204,7 +204,7 @@ it.effect("a parent that is not there is refused, with the closest matches by id
     // Nothing is close to this one. Three Categories that are not close would read as a
     // suggestion, so the error lists the top of the tree, which is where to start looking.
     expect(yield* saving({ id: "trowels", name: "Trowels", parent: "gardening" })).toEqual({
-      refused: `There is no Category "gardening". None is close to it. The top-level Categories are: ${TOP_LEVEL}. get_schema lists every Category, and save_category adds one.`,
+      refused: `There is no Category "gardening". None is close to it. The top-level Categories are: ${TOP_LEVEL}. get_schema lists every Category, and save_item_category adds one.`,
     });
     expect(yield* counting).toEqual(before);
   }).pipe(Effect.provide(TestDatabase)),

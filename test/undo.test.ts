@@ -391,11 +391,11 @@ test(
         }),
         ({ rows }) => rows,
       );
-      yield* call("save_category", { id: straps, name: "Trunk straps" });
-      yield* call("save_category", { id: buckles, name: "Trunk buckles", parent: straps });
-      const cleared = yield* call("save_category", { id: buckles, clear: ["parent"] });
+      yield* call("save_item_category", { id: straps, name: "Trunk straps" });
+      yield* call("save_item_category", { id: buckles, name: "Trunk buckles", parent: straps });
+      const cleared = yield* call("save_item_category", { id: buckles, clear: ["parent"] });
       // This save never touched the buckles, so no later Change is in the way.
-      const swapped = yield* call("save_category", { id: straps, parent: buckles });
+      const swapped = yield* call("save_item_category", { id: straps, parent: buckles });
 
       const refused = yield* call("undo", { change_id: cleared.change_id });
       expect(refused.refused).toContain(

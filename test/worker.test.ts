@@ -256,7 +256,20 @@ test(
   onWorker(async (url) => {
     const token = await tokenFor(url, ALLOWED_ACCOUNT);
     const { message } = await mcp(url, { method: "tools/list" }, token);
-    const { result } = message as { result: { tools: unknown[] } };
+    const { result } = message as { result: { tools: { name: string }[] } };
+    const names = result.tools.map(({ name }) => name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "log_dining_visit",
+        "save_property_project",
+        "save_project_quote",
+        "save_item_category",
+        "log_work",
+      ]),
+    );
+    for (const retired of ["log_visit", "save_project", "save_quote", "save_category"]) {
+      expect(names).not.toContain(retired);
+    }
     // An object that takes nothing, in the plainest words JSON Schema has. Some clients turn
     // a tool away if its schema leads with anything fancier, such as `not`.
     expect(result.tools).toContainEqual(

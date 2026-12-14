@@ -4,14 +4,14 @@ import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
 import { getRecord } from "../../src/tools/get-record.ts";
-import { logVisit } from "../../src/tools/log-visit.ts";
+import { logDiningVisit } from "../../src/tools/log-dining-visit.ts";
 import { saveDish } from "../../src/tools/save-dish.ts";
 import { search } from "../../src/tools/search.ts";
 import { undo } from "../../src/tools/undo.ts";
 import { answer, callAsClient, readingLog, todayIs, UNEXPECTED } from "../call.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
-const log = (input: unknown) => callAsClient(logVisit, input).pipe(Effect.map(answer));
+const log = (input: unknown) => callAsClient(logDiningVisit, input).pipe(Effect.map(answer));
 const get = (type: string, id: string) =>
   callAsClient(getRecord, { type, id }).pipe(Effect.map(answer));
 const remove = (type: string, id: string) =>
@@ -264,7 +264,7 @@ it.effect(
         orders: [{ id: "id-0004", dish_id: "id-0003" }],
       });
       expect(result).not.toHaveProperty("record");
-      expect(result.note).toMatch(/saved.*Do not repeat log_visit.*get_record/);
+      expect(result.note).toMatch(/saved.*Do not repeat log_dining_visit.*get_record/);
       expect(JSON.stringify(result)).not.toContain("unavailable_roster");
       expect(logged).toEqual([expect.stringContaining("unavailable_roster")]);
 
@@ -314,7 +314,7 @@ it.effect("one recap keeps the shared plate, two servings, a taste and future id
       ],
     });
     expect(saved.created).toHaveLength(7);
-    expect(yield* sql`SELECT tool FROM changes`).toEqual([{ tool: "log_visit" }]);
+    expect(yield* sql`SELECT tool FROM changes`).toEqual([{ tool: "log_dining_visit" }]);
     expect(yield* sql`SELECT id FROM family_members WHERE data <> '{}'`).toEqual([]);
     const [shared, one, two] = saved.orders as { id: string; dish_id: string }[];
     expect(one.id).not.toBe(two.id);

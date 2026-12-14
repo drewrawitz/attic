@@ -43,7 +43,7 @@ const SCRIPT = `This is the script for going through a Property with the User, o
 
 Do not:
 - Guess a model, a serial number, a Price, or a date. Save what the User said or read out, and nothing else. What is left out stays missing, and \`gaps\` shows it the next time.
-- Make a new Category where one in the tree fits. \`save_category\` is for an Item that none fits.
+- Make a new Category where one in the tree fits. \`save_item_category\` is for an Item that none fits.
 - Ask for photos or Receipts. Each one would stop the walk to be sent through a link of its own, so they are put in another time.`;
 
 const DESCRIPTION = `Returns the script for going through a Property with the User: an interview, one Space at a time, that puts on record ${FILLED_IN}. Call it when the User wants to set up a Property, or to go through one, and then follow what comes back. The script says which tools to call and in what order. This tool reads no record and writes none. It takes no input.`;

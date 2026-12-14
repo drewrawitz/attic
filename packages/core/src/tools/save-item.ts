@@ -51,7 +51,7 @@ With an id, the Item with that id is updated. Without one, a new Item is created
 
 Money inside \`data\` is not converted. It is stored as written: integer cents under a key ending in _cents, such as \`{"listing": {"asking_cents": 25000}}\` for an asking price of 250 dollars. A read shows that key in dollars under the name without _cents, as \`asking: 250\`. So never write back what a read showed: \`asking\` would be stored as a second key beside \`asking_cents\`.
 
-\`category\` is the id of the Item's primary Category, which must exist: get_schema lists them, and save_category adds one. One that is not there is an error with the closest matches. \`extra_categories\` replaces the whole set of Categories the Item is in beside its primary one. The primary Category is never an extra one as well, so it is left out of them.
+\`category\` is the id of the Item's primary Category, which must exist: get_schema lists them, and save_item_category adds one. One that is not there is an error with the closest matches. \`extra_categories\` replaces the whole set of Categories the Item is in beside its primary one. The primary Category is never an extra one as well, so it is left out of them.
 
 \`space\` and \`bought_from\` are names, matched whatever their case. One that is not there yet is created, and the reply lists it, so check the reply for a Space or a Vendor you did not mean to make. A Space is one at the Item's Property.
 

@@ -34,6 +34,14 @@ const fingerprint = (input: object) =>
     return btoa(String.fromCharCode(...new Uint8Array(hash)));
   });
 
+// Changes retain the name the client called. Only retry lookup uses its replacement.
+const RENAMED = new Map([
+  ["log_visit", "log_dining_visit"],
+  ["save_project", "save_property_project"],
+  ["save_quote", "save_project_quote"],
+  ["save_category", "save_item_category"],
+]);
+
 const replay = Effect.fnUntraced(function* (tool: string, key: string, hash: string) {
   const sql = yield* SqlClient.SqlClient;
   const [saved] = yield* sql<{
@@ -44,9 +52,10 @@ const replay = Effect.fnUntraced(function* (tool: string, key: string, hash: str
   }>`
     SELECT id, tool, request_hash, save_result FROM changes WHERE idempotency_key = ${key}`;
   if (!saved) return;
-  if (saved.tool !== tool || saved.request_hash !== hash) {
+  const current = RENAMED.get(saved.tool) ?? saved.tool;
+  if (current !== tool || saved.request_hash !== hash) {
     return yield* new ToolError({
-      message: `This idempotency_key already belongs to ${saved.tool} Change ${saved.id}. Retry with the original tool and input. Use a new key only for a separate save.`,
+      message: `This idempotency_key already belongs to Change ${saved.id}. Retry with ${current} and the original input. Use a new key only for a separate save.`,
     });
   }
   return {

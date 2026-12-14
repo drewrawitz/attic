@@ -223,8 +223,8 @@ const planOrders = Effect.fnUntraced(function* (
   );
 });
 
-export const logVisit = defineSave({
-  name: "log_visit",
+export const logDiningVisit = defineSave({
+  name: "log_dining_visit",
   description: DESCRIPTION,
   input: Schema.Struct({
     restaurant: optional(

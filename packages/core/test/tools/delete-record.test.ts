@@ -6,11 +6,11 @@ import { addNote } from "../../src/tools/add-note.ts";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
 import { getRecord } from "../../src/tools/get-record.ts";
 import { logWork } from "../../src/tools/log-work.ts";
-import { saveCategory } from "../../src/tools/save-category.ts";
+import { saveItemCategory } from "../../src/tools/save-item-category.ts";
 import { saveItem } from "../../src/tools/save-item.ts";
-import { saveProject } from "../../src/tools/save-project.ts";
+import { savePropertyProject } from "../../src/tools/save-property-project.ts";
 import { saveProperty } from "../../src/tools/save-property.ts";
-import { saveQuote } from "../../src/tools/save-quote.ts";
+import { saveProjectQuote } from "../../src/tools/save-project-quote.ts";
 import { saveSpace } from "../../src/tools/save-space.ts";
 import { saveVendor } from "../../src/tools/save-vendor.ts";
 import { undo } from "../../src/tools/undo.ts";
@@ -258,9 +258,9 @@ const savingTwoOfOneVendor = Effect.gen(function* () {
       note: "Prefers texts.",
     }),
   ) as [Listed, Listed];
-  const [lighting] = created(yield* calling(saveProject)({ title: "Outdoor lighting" })) as [
-    Listed,
-  ];
+  const [lighting] = created(
+    yield* calling(savePropertyProject)({ title: "Outdoor lighting" }),
+  ) as [Listed];
   const [transformer] = created(
     yield* calling(saveItem)({ name: "Transformer", bought_from: duplicate.name }),
   ) as [Listed];
@@ -272,7 +272,11 @@ const savingTwoOfOneVendor = Effect.gen(function* () {
     }),
   ) as [Listed];
   const [quote] = created(
-    yield* calling(saveQuote)({ project: lighting.id, vendor: duplicate.name, amount: 4200 }),
+    yield* calling(saveProjectQuote)({
+      project: lighting.id,
+      vendor: duplicate.name,
+      amount: 4200,
+    }),
   ) as [Listed];
   return { keep, duplicate, texts, lighting, transformer, wiring, quote };
 });
@@ -333,7 +337,7 @@ it.effect("merging two Vendors that both quoted one Project is refused, and name
   Effect.gen(function* () {
     const { keep, duplicate, lighting, quote } = yield* savingTwoOfOneVendor;
     const [other] = created(
-      yield* calling(saveQuote)({ project: lighting.id, vendor: keep.name, amount: 3900 }),
+      yield* calling(saveProjectQuote)({ project: lighting.id, vendor: keep.name, amount: 3900 }),
     ) as [Listed];
     const before = yield* counting;
 
@@ -383,7 +387,7 @@ const savingThePantry = Effect.gen(function* () {
     }),
   ) as [Listed];
   const [remodel] = created(
-    yield* calling(saveProject)({ title: "Kitchen remodel", spaces: ["Pantry"] }),
+    yield* calling(savePropertyProject)({ title: "Kitchen remodel", spaces: ["Pantry"] }),
   ) as [Listed];
   const [dim] = created(
     yield* calling(addNote)({
@@ -449,8 +453,8 @@ const TREADMILLS = { type: "category", id: "treadmills", name: "Treadmills" } as
 
 const savingCardio = Effect.gen(function* () {
   yield* calling(saveProperty)({ name: "Maple Street house" });
-  yield* calling(saveCategory)({ id: CARDIO.id, name: CARDIO.name, parent: "fitness" });
-  yield* calling(saveCategory)({ id: TREADMILLS.id, name: TREADMILLS.name, parent: CARDIO.id });
+  yield* calling(saveItemCategory)({ id: CARDIO.id, name: CARDIO.name, parent: "fitness" });
+  yield* calling(saveItemCategory)({ id: TREADMILLS.id, name: TREADMILLS.name, parent: CARDIO.id });
   const item = (name: string, category: string, extra_categories: string[]) =>
     Effect.map(
       calling(saveItem)({ name, category, extra_categories }),
@@ -522,7 +526,7 @@ it.effect("the Category an Item is in by default is never deleted", () =>
     yield* calling(saveProperty)({ name: "Maple Street house" });
     const before = yield* counting;
     const never =
-      'The Category "other" is never deleted: an Item is in it when a save names no Category. To call it something else, save it with save_category and a new name.';
+      'The Category "other" is never deleted: an Item is in it when a save names no Category. To call it something else, save it with save_item_category and a new name.';
 
     expect(yield* deleting({ type: "category", id: "other" })).toEqual({ refused: never });
     expect(yield* deleting({ type: "category", id: "other", replacement: "decor" })).toEqual({
@@ -545,7 +549,7 @@ it.effect("the Category an Item is in by default is never deleted", () =>
 it.effect("a replacement that is under the Category, or is the Category, is refused", () =>
   Effect.gen(function* () {
     yield* savingCardio;
-    yield* calling(saveCategory)({
+    yield* calling(saveItemCategory)({
       id: "folding",
       name: "Folding treadmills",
       parent: "treadmills",
@@ -567,11 +571,11 @@ it.effect("a replacement that is under the Category, or is the Category, is refu
     // One that is not there is an error that lists the closest, as it is everywhere else.
     expect(yield* deleting({ type: "category", id: CARDIO.id, replacement: "sport" })).toEqual({
       refused:
-        'There is no Category "sport". The closest are: sports (Sports and recreation). get_schema lists every Category, and save_category adds one.',
+        'There is no Category "sport". The closest are: sports (Sports and recreation). get_schema lists every Category, and save_item_category adds one.',
     });
     expect(yield* deleting({ type: "category", id: "cardoi" })).toEqual({
       refused:
-        'There is no Category "cardoi". The closest are: cardio (Cardio). get_schema lists every Category, and save_category adds one.',
+        'There is no Category "cardoi". The closest are: cardio (Cardio). get_schema lists every Category, and save_item_category adds one.',
     });
     expect(yield* counting).toEqual(before);
   }).pipe(Effect.provide(TestDatabase)),
@@ -584,18 +588,23 @@ const savingTwoProjects = Effect.gen(function* () {
   yield* calling(saveProperty)({ name: "Elm Court apartment", end_on: "2022-07-31" });
   yield* calling(saveProperty)({ name: "Maple Street house" });
   const [elsewhere] = created(
-    yield* calling(saveProject)({ title: "Balcony lights", property: "Elm Court apartment" }),
+    yield* calling(savePropertyProject)({
+      title: "Balcony lights",
+      property: "Elm Court apartment",
+    }),
   ) as [Listed];
-  const [keep] = created(yield* calling(saveProject)({ title: "Yard lighting" })) as [Listed];
+  const [keep] = created(yield* calling(savePropertyProject)({ title: "Yard lighting" })) as [
+    Listed,
+  ];
   const [exterior, duplicate, hoa] = created(
-    yield* calling(saveProject)({
+    yield* calling(savePropertyProject)({
       title: "Outdoor lighting",
       spaces: ["Exterior"],
       note: "The HOA approved the fixtures.",
     }),
   ) as [Listed, Listed, Listed];
   const [brightside, quote] = created(
-    yield* calling(saveQuote)({ project: duplicate.id, vendor: "Brightside Electric" }),
+    yield* calling(saveProjectQuote)({ project: duplicate.id, vendor: "Brightside Electric" }),
   ) as [Listed, Listed];
   const [trench] = created(
     yield* calling(logWork)({
@@ -652,7 +661,7 @@ it.effect("merging two Projects that one Vendor quoted is refused, and names the
   Effect.gen(function* () {
     const { keep, duplicate, quote } = yield* savingTwoProjects;
     const [other] = created(
-      yield* calling(saveQuote)({ project: keep.id, vendor: "Brightside Electric" }),
+      yield* calling(saveProjectQuote)({ project: keep.id, vendor: "Brightside Electric" }),
     ) as [Listed];
     const before = yield* counting;
 
@@ -960,9 +969,11 @@ it.effect("undoing a merge of Vendors puts the Vendor back with everything that 
 it.effect("undoing a merge of Spaces, of Projects, and of Categories puts each back", () =>
   Effect.gen(function* () {
     const { kitchen, pantry, shelf, painted, tiled, remodel, dim } = yield* savingThePantry;
-    const [keep] = created(yield* calling(saveProject)({ title: "Pantry shelving" })) as [Listed];
+    const [keep] = created(yield* calling(savePropertyProject)({ title: "Pantry shelving" })) as [
+      Listed,
+    ];
     const [brightside, quote] = created(
-      yield* calling(saveQuote)({ project: remodel.id, vendor: "Brightside Electric" }),
+      yield* calling(saveProjectQuote)({ project: remodel.id, vendor: "Brightside Electric" }),
     ) as [Listed, Listed];
     const [wired] = created(
       yield* calling(logWork)({
@@ -971,8 +982,12 @@ it.effect("undoing a merge of Spaces, of Projects, and of Categories puts each b
         project: remodel.id,
       }),
     ) as [Listed];
-    yield* calling(saveCategory)({ id: CARDIO.id, name: CARDIO.name, parent: "fitness" });
-    yield* calling(saveCategory)({ id: TREADMILLS.id, name: TREADMILLS.name, parent: CARDIO.id });
+    yield* calling(saveItemCategory)({ id: CARDIO.id, name: CARDIO.name, parent: "fitness" });
+    yield* calling(saveItemCategory)({
+      id: TREADMILLS.id,
+      name: TREADMILLS.name,
+      parent: CARDIO.id,
+    });
     const [bike] = created(
       yield* calling(saveItem)({
         name: "Exercise bike",
@@ -1077,10 +1092,14 @@ it.effect("undoing the delete of a Note, of a Quote, and of Work puts each back"
 it.effect("undoing a delete that would put a Category under itself is refused", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* calling(saveCategory)({ id: CARDIO.id, name: CARDIO.name, parent: "fitness" });
-    yield* calling(saveCategory)({ id: TREADMILLS.id, name: TREADMILLS.name, parent: CARDIO.id });
+    yield* calling(saveItemCategory)({ id: CARDIO.id, name: CARDIO.name, parent: "fitness" });
+    yield* calling(saveItemCategory)({
+      id: TREADMILLS.id,
+      name: TREADMILLS.name,
+      parent: CARDIO.id,
+    });
     const merged = yield* deleting({ type: "category", id: CARDIO.id, replacement: "sports" });
-    const moved = yield* calling(saveCategory)({ id: "fitness", parent: TREADMILLS.id });
+    const moved = yield* calling(saveItemCategory)({ id: "fitness", parent: TREADMILLS.id });
     const parents = sql`
       SELECT id, parent_id FROM categories WHERE id IN ('cardio', 'treadmills', 'fitness')
        ORDER BY id`;
@@ -1484,7 +1503,9 @@ it.effect(
       const { kitchen, pantry, painted, tiled, remodel, shelf } = yield* savingThePantry;
       const [ace] = created(yield* calling(saveVendor)({ name: "Ace Hardware" })) as [Listed];
       const [best] = created(yield* calling(saveVendor)({ name: "Best Hardware" })) as [Listed];
-      const [refit] = created(yield* calling(saveProject)({ title: "Pantry refit" })) as [Listed];
+      const [refit] = created(yield* calling(savePropertyProject)({ title: "Pantry refit" })) as [
+        Listed,
+      ];
       const photo = yield* filedOn("Pantry photo", pantry);
       const quote = yield* filedOn("Remodel quote", remodel);
       // One Document names the Vendor and is attached to it too, one only names it, and one is

@@ -36,8 +36,8 @@ interface Row {
   readonly data: string;
 }
 
-export const saveCategory = defineSave({
-  name: "save_category",
+export const saveItemCategory = defineSave({
+  name: "save_item_category",
   description: DESCRIPTION,
   input: Schema.Struct({
     id: Schema.String.annotate({

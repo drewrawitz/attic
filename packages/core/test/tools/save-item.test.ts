@@ -141,7 +141,7 @@ it.effect("a Category that does not exist is refused with the closest matches", 
     });
     expect(saved).toEqual({
       refused:
-        'There is no Category "powertools". The closest are: power-tools (Power tools). get_schema lists every Category, and save_category adds one.',
+        'There is no Category "powertools". The closest are: power-tools (Power tools). get_schema lists every Category, and save_item_category adds one.',
     });
     expect(yield* counting).toEqual(before);
   }).pipe(Effect.provide(TestDatabase)),
@@ -294,7 +294,7 @@ it.effect("an extra Category that does not exist is refused, and nothing is writ
 
     expect(yield* saving({ id: WATCH, extra_categories: ["sports", "wearables"] })).toEqual({
       refused:
-        'There is no Category "wearables". None is close to it. The top-level Categories are: appliances (Appliances), clothing (Clothing), decor (Art and decor), electronics (Electronics), fitness (Fitness), furniture (Furniture), instruments (Musical instruments), jewelry (Jewelry and watches), kids (Kids and toys), kitchen (Kitchen), lighting-plumbing (Lighting and plumbing), media (Books and media), office (Office), other (Other), outdoor (Outdoor and yard), sports (Sports and recreation), systems (Home systems), tools (Tools), vehicles (Vehicles). get_schema lists every Category, and save_category adds one.',
+        'There is no Category "wearables". None is close to it. The top-level Categories are: appliances (Appliances), clothing (Clothing), decor (Art and decor), electronics (Electronics), fitness (Fitness), furniture (Furniture), instruments (Musical instruments), jewelry (Jewelry and watches), kids (Kids and toys), kitchen (Kitchen), lighting-plumbing (Lighting and plumbing), media (Books and media), office (Office), other (Other), outdoor (Outdoor and yard), sports (Sports and recreation), systems (Home systems), tools (Tools), vehicles (Vehicles). get_schema lists every Category, and save_item_category adds one.',
     });
     expect(yield* counting).toEqual(before);
   }).pipe(Effect.provide(TestDatabase)),
@@ -824,7 +824,7 @@ it.effect("a list with one bad entry writes nothing, and the error names the ent
     list[3] = { ...list[3], category: "powertools" };
     expect(yield* saving({ items: list })).toEqual({
       refused: `Nothing was saved, because 1 of the 5 entries in \`items\` was refused. Entries are counted from 0.
-items.3: There is no Category "powertools". The closest are: power-tools (Power tools). get_schema lists every Category, and save_category adds one.`,
+items.3: There is no Category "powertools". The closest are: power-tools (Power tools). get_schema lists every Category, and save_item_category adds one.`,
     });
     expect(yield* counting).toEqual(before);
 
@@ -834,7 +834,7 @@ items.3: There is no Category "powertools". The closest are: power-tools (Power 
     expect(yield* saving({ items: list })).toEqual({
       refused: `Nothing was saved, because 3 of the 5 entries in \`items\` were refused. Entries are counted from 0.
 items.0: There is no Item with the id "seed-item-toaster". Ids come from search and from the records get_record returns.
-items.3, items.4: There is no Category "powertools". The closest are: power-tools (Power tools). get_schema lists every Category, and save_category adds one.`,
+items.3, items.4: There is no Category "powertools". The closest are: power-tools (Power tools). get_schema lists every Category, and save_item_category adds one.`,
     });
     expect(yield* counting).toEqual(before);
 

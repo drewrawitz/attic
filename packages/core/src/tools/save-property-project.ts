@@ -24,7 +24,7 @@ const NO_TITLE = "Give a title to create a Project, or the id of the Project to 
 
 const DESCRIPTION = `Creates or updates a Project: a folder for an effort on a Property that is still being planned, or that takes more than one piece of Work, such as outdoor lighting or a kitchen remodel. It gathers the Quotes, the Notes, and the Documents of the effort, and stays as the story behind the Work once it is done or dropped.
 
-A Project is not Work. Work is something already done, and is logged with log_work, which takes the id of the Project it is part of. What a Vendor said the Project would cost is a Quote, saved with save_quote.
+A Project is not Work. Work is something already done, and is logged with log_work, which takes the id of the Project it is part of. What a Vendor said the Project would cost is a Quote, saved with save_project_quote.
 
 With an id, the Project with that id is updated. Without one, a new Project is created, which needs a title. Two Projects can have the same title, so a title never says which one a save is about: find the Project with search first, and update it by its id. A field that is left out, or sent as null, stays as it is. To empty a field, name it in \`clear\`.
 
@@ -47,8 +47,8 @@ const OPEN: ProjectStatus = "open";
 // Spaces are a set, and a set is emptied with an empty list.
 const CLEARABLE = ["start_on", "end_on"] as const;
 
-export const saveProject = defineSave({
-  name: "save_project",
+export const savePropertyProject = defineSave({
+  name: "save_property_project",
   description: DESCRIPTION,
   input: Schema.Struct({
     id: optional(
