@@ -14,7 +14,11 @@ Before you go back, ask “When did we last eat here? What did I order, and what
 
 [Vehicles](https://github.com/drewrawitz/attic/issues/118) stay on the same Item as you move. Ask “Which wipers fit, and what did I buy?” Find the car with `search`, then give `get_vehicle` its Item id as `vehicle`. The reference separates specifications from installed Parts. Ask for `section: "documents"` to find each original once, even if you filed it on both the car and the Work.
 
-For one shop visit, give `log_vehicle_service` the same `vehicle`, a `kind` and a `title`. Record the Cost once, with optional mileage if you know the date. For example, `services: [{"slug":"oil-change"},{"slug":"tire-rotation"}]` records two services on one piece of Work. Correct that Work by id. This saves the visit without changing current Parts or registration. Use `log_work` for expenses shared across vehicles.
+For one shop visit, give `log_vehicle_service` the same `vehicle`, a `kind` and a `title`. Record the Cost once, with optional mileage if you know the date. For example, `services: [{"slug":"oil-change"},{"slug":"tire-rotation"}]` records two services on one piece of Work. Correct that Work by id. Use `log_work` for expenses shared across vehicles.
+
+For a replacement, include the Part on the service, for example `{"slug":"mount-tires","installed_part":{"slug":"tires","name":"All-season tires","size":"205/55 R16"}}`. For a renewal, give `purpose: "paperwork"` and `registration_expires: "2028-06"`. The visit date decides what becomes current on the Item, independently for each fact. If Attic asks which is current, use `resolve_current` with your answer. One `undo` reverses the visit and its Item changes together.
+
+Ask “When was the last rotation?” with `get_vehicle`, `section: "history"` and `service: "tire-rotation"`. Each match shows the whole visit, including the other services and links to its Documents. Follow `next_offset` for older Work. Omit `service` to include unstructured Work and see Costs across all pages, with shared expenses separate.
 
 Attic has no app. Your own AI clients connect to a remote MCP server on Cloudflare (Workers, D1, R2, KV). One deployment serves one User.
 

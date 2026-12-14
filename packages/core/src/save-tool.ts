@@ -69,6 +69,7 @@ const replay = Effect.fnUntraced(function* (tool: string, key: string, hash: str
 interface Plan {
   readonly steps: ReadonlyArray<SaveStep>;
   readonly orders?: ReadonlyArray<{ readonly id: string; readonly dish_id: string }>;
+  readonly facts?: { readonly current: readonly string[]; readonly historical: readonly string[] };
   readonly show?:
     | {
         readonly type: Parameters<typeof readRecord>[0];
@@ -86,12 +87,12 @@ interface Plan {
 // Once the batch succeeds the save is final, even if reading back its details fails.
 const commit = Effect.fnUntraced(function* (
   name: string,
-  { steps, show, orders }: Plan,
+  { steps, show, orders, facts }: Plan,
   nextRow: number,
   retry?: { key: string; hash: string },
 ) {
   const write = yield* Write;
-  const result = { ...savedRecords(steps), orders };
+  const result = { ...savedRecords(steps), orders, facts };
   // A Quote's Project need not be among the records written. Keep the lookup id too.
   const lookupId = show && { [`${show.type}_id`]: show.id };
   const change_id = yield* write.run(steps, {

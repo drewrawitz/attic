@@ -7,7 +7,7 @@ import { logVehicleService } from "../../src/tools/log-vehicle-service.ts";
 import { logWork } from "../../src/tools/log-work.ts";
 import { search } from "../../src/tools/search.ts";
 import { undo } from "../../src/tools/undo.ts";
-import { answer, callAsClient } from "../call.ts";
+import { answer, callAsClient, type Answer } from "../call.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
 const call = (tool: Tool, input: unknown) => callAsClient(tool, input).pipe(Effect.map(answer));
@@ -334,5 +334,376 @@ it.effect("corrections cannot reassign Work or detach it from another record", (
     }
     expect(yield* sql`SELECT * FROM vendors`).toEqual([]);
     expect(yield* sql`SELECT * FROM changes`).toEqual([]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+const item = call(getRecord, { type: "item", id: vehicle });
+const workId = (saved: Answer) => {
+  expect(saved.refused).toBeUndefined();
+  return (saved.record as { id: string }).id;
+};
+const reverse = (change_id: unknown) => call(undo, { change_id });
+const tires = { name: "Tires", brand: "Cloudline", model: "Rain", size: "205/55 R16" };
+const oldTires = { ...tires, model: "Mist", part_number: "CL-4", data: { free_rotations: true } };
+const fit = (part: object) => ({
+  slug: "mount-and-balance",
+  description: "  Mount & balance FOUR tires. ",
+  installed_part: { slug: "tires", ...part },
+});
+const battery = { name: "Starter battery", model: "Spark", data: { group: "B24" } };
+const replaceBattery = {
+  slug: "battery-replacement",
+  installed_part: { slug: "battery", ...battery },
+};
+const installation = { ...service, date: "2025-03", services: [fit(tires)] };
+
+it.effect(
+  "one visit establishes two Parts, then a replacement drops the old number and terms",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* garage;
+      yield* sql`INSERT INTO family_members (id, name) VALUES ('owner', 'Sam')`;
+      yield* sql`INSERT INTO item_owners (item_id, family_member_id) VALUES ('car', 'owner')`;
+      yield* sql`UPDATE items SET price_cents = 900000 WHERE id = 'car'`;
+      const both = [fit(oldTires), replaceBattery];
+      const first = yield* log({ ...service, date: "2022-06", services: both, cost: 850 });
+      const id = workId(first);
+      expect(first.record).toHaveProperty("data.vehicle_service.services", both);
+      expect(first.facts).toEqual({
+        current: expect.arrayContaining(["part:tires", "part:battery"]),
+        historical: [],
+      });
+      expect(first.updated).toMatchObject([{ type: "item", id: vehicle }]);
+      const original = yield* item;
+      expect(original).toMatchObject({
+        vehicle_fact_sources: [
+          { fact: "part:battery", work_id: id },
+          { fact: "part:tires", work_id: id },
+        ],
+        changes: [{ id: first.change_id }],
+      });
+      expect(original.data).toEqual({ odometer_miles: 12000, parts: { tires: oldTires, battery } });
+
+      const next = yield* log(installation);
+      const current = yield* item;
+      expect(current).toMatchObject({
+        id: vehicle,
+        owners: [{ id: "owner" }],
+        property_id: "home",
+        price: 9000,
+        work: [{ id: workId(next) }, { id, cost: 850 }],
+        vehicle_fact_sources: [
+          { fact: "part:battery", work_id: id },
+          { fact: "part:tires", work_id: workId(next) },
+        ],
+      });
+      expect(current.data).toEqual({ odometer_miles: 12000, parts: { tires, battery } });
+      expect((yield* call(getRecord, { type: "work", id })).data).toEqual({
+        vehicle_service: { purpose: "service", services: both },
+      });
+      expect((yield* reverse(next.change_id)).change_id).toBeDefined();
+      expect(yield* item).toMatchObject({
+        data: original.data,
+        vehicle_fact_sources: original.vehicle_fact_sources,
+        work: [{ id }],
+      });
+      expect((yield* reverse(first.change_id)).change_id).toBeDefined();
+      expect((yield* item).data).toEqual({ odometer_miles: 12000 });
+      expect((yield* item).vehicle_fact_sources).toEqual([]);
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("one backfill is historical for tires but current for the battery, even on replay", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    const first = yield* log({ ...service, date: "2021", services: [replaceBattery] });
+    const latest = yield* log({ ...installation, odometer_miles: 20000 });
+    const before = yield* item;
+    const newerBattery = { ...battery, model: "Spark Plus" };
+    const backfill = {
+      ...service,
+      date: "2022-06",
+      odometer_miles: 23000,
+      services: [
+        fit(oldTires),
+        { ...replaceBattery, installed_part: { slug: "battery", ...newerBattery } },
+      ],
+      idempotency_key: "found-receipt",
+    };
+    const saved = yield* log(backfill);
+    const id = workId(saved);
+    expect(saved.facts).toEqual({ current: ["part:battery"], historical: ["part:tires"] });
+    expect(saved.record).toHaveProperty("data.vehicle_service.services", backfill.services);
+    expect(yield* item).toMatchObject({
+      data: { parts: { tires, battery: newerBattery } },
+      vehicle_fact_sources: [
+        { fact: "part:battery", work_id: id },
+        { fact: "part:tires", work_id: workId(latest) },
+      ],
+    });
+    const undone = yield* reverse(saved.change_id);
+    expect(undone.change_id).toBeDefined();
+    const replay = yield* log(backfill);
+    expect(replay).toMatchObject({
+      replayed: true,
+      change_id: saved.change_id,
+      work_id: id,
+      facts: saved.facts,
+    });
+    expect(replay).not.toHaveProperty("record");
+    expect(yield* item).toMatchObject({
+      work: [{ id: workId(latest) }, { id: workId(first) }],
+      vehicle_fact_sources: before.vehicle_fact_sources,
+      data: before.data,
+    });
+    expect(yield* sql`SELECT id FROM changes`).toHaveLength(4);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("an old installation entered last and its correction touch only history", () =>
+  Effect.gen(function* () {
+    yield* garage;
+    const current = yield* log(installation);
+    const earlier = yield* log({ ...service, date: "2022-06", services: [fit(oldTires)] });
+    const id = workId(earlier);
+    const facts = { current: [], historical: ["part:tires"] };
+    expect(earlier).toMatchObject({ facts, updated: [], created: [{ type: "work", id }] });
+    const corrected = [fit({ ...oldTires, model: "Mist II" })];
+    const edit = yield* log({ vehicle, id, services: corrected });
+    expect(edit).toMatchObject({ facts, updated: [{ type: "work", id }] });
+    expect(edit.record).toHaveProperty("data.vehicle_service.services", corrected);
+    expect((yield* reverse(edit.change_id)).change_id).toBeDefined();
+    expect((yield* reverse(earlier.change_id)).change_id).toBeDefined();
+    expect(yield* item).toMatchObject({
+      changes: [{ id: current.change_id }],
+      work: [{ id: workId(current) }],
+      data: { parts: { tires } },
+    });
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("identical purchases move the same source and a historical correction blocks undo", () =>
+  Effect.gen(function* () {
+    yield* garage;
+    const first = yield* log({ ...installation, date: "2022" });
+    const sources = (yield* item).vehicle_fact_sources as { id: string; work_id: string }[];
+    const second = yield* log(installation);
+    const current = [{ ...sources[0], work_id: workId(second) }];
+    expect(second.facts).toEqual({ current: ["part:tires"], historical: [] });
+    expect((yield* item).vehicle_fact_sources).toEqual(current);
+    const edit = yield* log({ vehicle, id: workId(first), services: [fit(oldTires)] });
+    expect(edit.updated).toMatchObject([{ type: "work", id: workId(first) }]);
+    const blocked = yield* reverse(second.change_id);
+    expect(blocked.refused).toContain("part:tires");
+    expect(blocked.refused).toContain(edit.change_id);
+    expect((yield* item).vehicle_fact_sources).toEqual(current);
+    expect((yield* reverse(edit.change_id)).change_id).toBeDefined();
+    const undone = yield* reverse(second.change_id);
+    expect((yield* item).vehicle_fact_sources).toEqual(sources);
+    expect((yield* reverse(undone.change_id)).change_id).toBeDefined();
+    expect((yield* item).vehicle_fact_sources).toEqual(current);
+    expect((yield* call(getRecord, { type: "work", id: workId(second) })).data).toEqual({
+      vehicle_service: { purpose: "service", services: installation.services },
+    });
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect(
+  "correcting a current model updates both records but cannot drop or reorder the fact",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* garage;
+      const older = yield* log({ ...installation, date: "2022-06" });
+      const latest = yield* log(installation);
+      const id = workId(latest);
+      const corrected = { ...tires, model: "Rain II" };
+      const edit = yield* log({ vehicle, id, services: [fit(corrected)] });
+      expect(edit.facts).toEqual({ current: ["part:tires"], historical: [] });
+      expect(edit.record).toMatchObject({
+        date: installation.date,
+        data: { vehicle_service: { services: [fit(corrected)] } },
+      });
+      expect((yield* item).data).toEqual({ odometer_miles: 12000, parts: { tires: corrected } });
+      expect((yield* reverse(edit.change_id)).change_id).toBeDefined();
+      const renamed = yield* log({ vehicle, id, title: "Four tires" });
+      expect(renamed.record).toHaveProperty("data.vehicle_service.services", installation.services);
+      for (const patch of [
+        { id, services: [] },
+        { id, services: [{ slug: "mount-and-balance" }] },
+        { id, date: "2021" },
+        { id: workId(older), date: "2026" },
+      ]) {
+        const { refused } = yield* log({ vehicle, ...patch });
+        expect(refused).toContain("part:tires");
+        expect(refused).toMatch(/correct|undo/i);
+      }
+      expect(yield* sql`SELECT id FROM changes`).toHaveLength(5);
+      expect((yield* item).data).toEqual({ odometer_miles: 12000, parts: { tires } });
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("an overlapping month and an unsourced Part each need their own decision", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    yield* sql`UPDATE items SET data = '{"parts":{"battery":{"name":"Original"}}}' WHERE id = 'car'`;
+    const first = yield* log(installation);
+    const visit = {
+      ...service,
+      date: "2025-03-31",
+      services: [fit(oldTires), replaceBattery],
+      vendor: "Maple Auto",
+    };
+    const keep = { fact: "part:tires", use_new: false };
+    const replace = { fact: "part:battery", use_new: true };
+    const { refused } = yield* log(visit);
+    expect(refused).toContain(keep.fact);
+    expect(refused).toContain(replace.fact);
+    expect(refused).toContain("resolve_current");
+    const partial = yield* log({ ...visit, resolve_current: [keep] });
+    expect(partial.refused).toContain(replace.fact);
+    expect(yield* sql`SELECT id FROM vendors`).toEqual([]);
+    expect(yield* sql`SELECT id FROM changes`).toEqual([{ id: first.change_id }]);
+    expect(yield* sql`SELECT id FROM work`).toEqual([{ id: workId(first) }]);
+
+    const saved = yield* log({ ...visit, resolve_current: [replace, keep] });
+    expect(saved.facts).toEqual({ current: [replace.fact], historical: [keep.fact] });
+    expect(saved.record).toHaveProperty("data.vehicle_service.services", visit.services);
+    expect(yield* item).toMatchObject({
+      data: { parts: { tires, battery } },
+      vehicle_fact_sources: [
+        { fact: replace.fact, work_id: workId(saved) },
+        { fact: keep.fact, work_id: workId(first) },
+      ],
+    });
+    expect((yield* reverse(saved.change_id)).change_id).toBeDefined();
+    expect((yield* item).data).toEqual({ parts: { tires, battery: { name: "Original" } } });
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("a stale source cannot settle a replacement by date", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    const id = workId(yield* log(installation));
+    const next = { ...installation, date: "2026", services: [fit(oldTires)] };
+    yield* sql`UPDATE items SET data = json_set(data, '$.parts.tires.model', 'Other') WHERE id = ${vehicle}`;
+    expect((yield* log(next)).refused).toMatch(/part:tires.*resolve_current/);
+    yield* sql`UPDATE items SET data = json_set(data, '$.parts.tires.model', ${tires.model}) WHERE id = ${vehicle}`;
+    yield* sql`INSERT INTO work_items VALUES (${id}, 'van')`;
+    expect((yield* log(next)).refused).toMatch(/part:tires.*resolve_current/);
+    expect(yield* sql`SELECT work_id FROM vehicle_fact_sources`).toEqual([{ work_id: id }]);
+    expect(yield* sql`SELECT id FROM changes`).toHaveLength(1);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("a decision resolves a tie, overlapping year or missing date, not a known order", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    const fact = "part:tires";
+    const replace = { fact, use_new: true };
+    expect((yield* log({ ...service, services: [fit(tires)] })).refused).toContain(fact);
+    const first = yield* log({ ...installation, date: "2025-12-31" });
+    for (const date of ["2025-12-31", "2025", null]) {
+      const visit = { ...installation, date };
+      expect((yield* log(visit)).refused).toContain(fact);
+      const resolved = yield* log({ ...visit, resolve_current: [replace] });
+      expect(resolved.facts).toEqual({ current: [fact], historical: [] });
+      expect((yield* item).vehicle_fact_sources).toMatchObject([
+        { fact, work_id: workId(resolved) },
+      ]);
+      if (date === null)
+        expect((yield* log({ ...installation, date: "2026" })).refused).toContain(fact);
+      expect((yield* reverse(resolved.change_id)).change_id).toBeDefined();
+    }
+    for (const patch of [
+      { date: "2024", resolve_current: [replace] },
+      { date: "2026", resolve_current: [{ fact, use_new: false }] },
+      { date: "2025", resolve_current: [replace, { fact: "part:battery", use_new: true }] },
+      { date: "2025", resolve_current: [replace, { fact, use_new: false }] },
+    ]) {
+      expect((yield* log({ ...installation, ...patch })).refused).toMatch(/resolve_current|part:/);
+    }
+    expect(yield* sql`SELECT id FROM work`).toEqual([{ id: workId(first) }]);
+    expect((yield* item).vehicle_fact_sources).toMatchObject([{ fact, work_id: workId(first) }]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+const renewal = { ...service, kind: "other", title: "Registration", purpose: "paperwork" };
+
+it.effect("the renewal date, not the longer expiration, determines current registration", () =>
+  Effect.gen(function* () {
+    yield* garage;
+    const first = yield* log({ ...renewal, date: "2026-06", registration_expires: "2027-06" });
+    const next = yield* log({ ...renewal, date: "2027-05", registration_expires: "2028-06" });
+    const fact = "registration_expires";
+    const id = workId(next);
+    expect(next.facts).toEqual({ current: [fact], historical: [] });
+    expect(next.record).toHaveProperty("data.vehicle_service.registration_expires", "2028-06");
+    expect(yield* item).toMatchObject({
+      data: { registration_expires: "2028-06" },
+      vehicle_fact_sources: [{ fact, work_id: id }],
+    });
+    expect((yield* log({ vehicle, id, purpose: "service" })).refused).toContain(fact);
+    const edit = yield* log({ vehicle, id, registration_expires: "2028-06-30" });
+    expect(edit.record).toHaveProperty("data.vehicle_service.registration_expires", "2028-06-30");
+    expect((yield* item).data).toHaveProperty(fact, "2028-06-30");
+    expect((yield* reverse(edit.change_id)).change_id).toBeDefined();
+    const short = yield* log({ ...renewal, date: "2027-06", registration_expires: "2028-01-31" });
+    expect((yield* item).data).toHaveProperty(fact, "2028-01-31");
+    const old = yield* log({ ...renewal, date: "2025", registration_expires: "2029" });
+    expect(old).toMatchObject({ facts: { current: [], historical: [fact] }, updated: [] });
+    expect(old.record).toHaveProperty("data.vehicle_service.registration_expires", "2029");
+    expect((yield* item).data).toHaveProperty(fact, "2028-01-31");
+    const clear = [fact];
+    const cleared = yield* log({ vehicle, id: workId(old), clear });
+    expect(cleared.record).toHaveProperty("data.vehicle_service", {
+      purpose: "paperwork",
+      services: [],
+    });
+    const blocked = yield* log({ vehicle, id: workId(short), clear });
+    expect(blocked.refused).toContain(fact);
+    expect(blocked.refused).toMatch(/correct|undo/i);
+    expect((yield* reverse(short.change_id)).change_id).toBeDefined();
+    expect((yield* item).data).toHaveProperty(fact, "2028-06");
+    expect((yield* reverse(next.change_id)).change_id).toBeDefined();
+    expect(yield* item).toMatchObject({
+      data: { registration_expires: "2027-06" },
+      vehicle_fact_sources: [{ fact, work_id: workId(first) }],
+    });
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("invalid Parts, decisions and expirations are refused before any write", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    const invalid = (patch: object) =>
+      log({ ...installation, ...patch }).pipe(Effect.map(({ refused }) => refused));
+    const duplicate = yield* invalid({
+      services: [fit(tires), { ...fit(oldTires), slug: "rear-pair" }],
+    });
+    expect(duplicate).toContain("services.1.installed_part.slug");
+    for (const [part, key] of [
+      [{ name: "Tires", slug: "Bad Slug" }, "slug"],
+      [{ slug: "tires" }, "name"],
+      [{ ...tires, slug: "tires", number: "CL-4" }, "number"],
+    ] as const) {
+      const reason = yield* invalid({ services: [{ slug: "installation", installed_part: part }] });
+      expect(reason).toContain(`services.0.installed_part.${key}`);
+    }
+    const choice = { fact: "part:tires", use_new: true };
+    expect(yield* invalid({ resolve_current: [{ ...choice, extra: 1 }] })).toContain(
+      "resolve_current.0.extra",
+    );
+    expect(yield* invalid({ resolve_current: [{ ...choice, use_new: 1 }] })).toContain(
+      "resolve_current.0.use_new",
+    );
+    expect(yield* invalid({ ...renewal, registration_expires: "2027-02-29" })).toContain(
+      "registration_expires",
+    );
+    expect(
+      yield* invalid({ ...renewal, registration_expires: "2027", clear: ["registration_expires"] }),
+    ).toContain("registration_expires");
+    expect(yield* sql`SELECT id FROM changes`).toEqual([]);
+    expect(yield* sql`SELECT id FROM work`).toEqual([]);
+    expect((yield* item).vehicle_fact_sources).toEqual([]);
   }).pipe(Effect.provide(TestDatabase)),
 );

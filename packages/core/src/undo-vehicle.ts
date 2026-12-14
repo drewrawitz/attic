@@ -1,9 +1,9 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
-import { isObject, type JsonObject } from "./output.ts";
+import type { JsonObject } from "./output.ts";
 import { SHAPES, snapshot } from "./records.ts";
 import { compact } from "./sql.ts";
-import { sameJson } from "./vehicle.ts";
+import { factsIn, sourceAgrees } from "./vehicle.ts";
 
 // Check the sources that would survive the undo. A source the Change touched comes
 // from its before snapshot alone. A source outside it can still be affected from
@@ -76,27 +76,6 @@ interface Source {
   readonly fact: string;
 }
 
-// A missing fact on both sides is not a match. A service's own slug says what
-// was done, not which Part was installed.
-const agrees = (fact: string, item: JsonObject, work: JsonObject) => {
-  const service = work.vehicle_service;
-  if (!isObject(service)) return false;
-  if (fact === "registration_expires") {
-    return typeof item[fact] === "string" && item[fact] === service[fact];
-  }
-  if (!isObject(item.parts) || !Array.isArray(service.services)) return false;
-  const slug = fact.slice("part:".length);
-  let found = false;
-  for (const entry of service.services) {
-    if (!isObject(entry) || !isObject(entry.installed_part)) continue;
-    if (entry.installed_part.slug !== slug) continue;
-    const { slug: _, ...part } = entry.installed_part;
-    if (found || !sameJson(item.parts[slug], part)) return false;
-    found = true;
-  }
-  return found;
-};
-
 /** What would no longer agree with the Work that supplied a current vehicle fact. */
 export const vehicleConflicts = Effect.fnUntraced(function* (change: string) {
   const sql = yield* SqlClient.SqlClient;
@@ -106,13 +85,18 @@ export const vehicleConflicts = Effect.fnUntraced(function* (change: string) {
     state: string | null;
   }>(AFFECTED, [change]);
   const items = new Map<string, { name: string; scope: string; data: JsonObject }>();
-  const work = new Map<string, { title: string; items: string[]; data: JsonObject }>();
+  const work = new Map<
+    string,
+    { title: string; items: string[]; facts: ReturnType<typeof factsIn> }
+  >();
   const sources: Source[] = [];
   for (const { type, id, state } of rows) {
     if (state === null) continue;
     if (type === "item") items.set(id, JSON.parse(state));
-    else if (type === "work") work.set(id, JSON.parse(state));
-    else sources.push(JSON.parse(state));
+    else if (type === "work") {
+      const { title, items, data } = JSON.parse(state);
+      work.set(id, { title, items, facts: factsIn(data.vehicle_service) });
+    } else sources.push(JSON.parse(state));
   }
   const conflicts = sources.flatMap((row) => {
     const { item_id, work_id, fact } = row;
@@ -123,7 +107,7 @@ export const vehicleConflicts = Effect.fnUntraced(function* (change: string) {
     else if (item.scope !== "belonging") problem = "the Item must stay a Belonging";
     else if (source.items?.length !== 1 || source.items[0] !== item_id) {
       problem = "the Work must be linked to this Item alone";
-    } else if (!agrees(fact, item.data, source.data)) {
+    } else if (!sourceAgrees(fact, item.data, source.facts)) {
       problem = "the value would not match the Work";
     } else return [];
 

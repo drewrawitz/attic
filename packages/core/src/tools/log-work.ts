@@ -366,11 +366,6 @@ export const vehicleWork = Effect.fnUntraced(function* (vehicle: string, id: str
   if (id !== undefined && !was) return yield* noRecord("work", id);
   const data = was ? storedObject(was.data) : {};
   if (was) {
-    if (was.source_fact !== null) {
-      return yield* new ToolError({
-        message: `Work ${id} establishes ${was.source_fact}. Undo the Change that set the current fact before replacing its source.`,
-      });
-    }
     if (Object.hasOwn(data, "vehicle_service") && !isRecap(data.vehicle_service)) {
       return yield* new ToolError({
         message: `Work ${id} already uses data.vehicle_service for another value. Use log_work to correct the Work without replacing that value.`,
