@@ -30,7 +30,7 @@ type Type = (typeof TYPES)[number];
 
 // The most entries a list on a record has. Each list is read for one more, which is how a list
 // that was cut is told from one that just fits.
-const MOST_ENTRIES = 50;
+export const MOST_ENTRIES = 50;
 
 // Changes are kept forever, so a record comes back with only its latest few. The rest of the log
 // is there for `query`.
@@ -192,6 +192,33 @@ const ORDER_ROWS = `
          ${familyMembers("ordered_by", "SELECT family_member_id FROM order_members WHERE order_id = serving.id")},
          ${familyMembers("tasted_by", "SELECT family_member_id FROM order_tasters WHERE order_id = serving.id")}
     FROM orders AS serving JOIN dishes AS dish ON dish.id = serving.dish_id`;
+
+// A page of dining history reads the same meal as get_record, without the Change log.
+// Filter by Dish and put personal matches first before limiting a long recap.
+export const visitFields = (servings = "1", first?: string) => `
+  record.id, record.date, record.kind, record.notes AS visit_notes, record.data,
+  record.restaurant_id, branch.name AS restaurant, branch.address,
+  ${documents("visit")},
+  ${familyMembers("attendees", "SELECT family_member_id FROM visit_attendees WHERE visit_id = record.id")},
+  ${reviews("review.visit_id = record.id")},
+  ${list(
+    "orders",
+    [
+      "id",
+      "dish_id",
+      "dish",
+      "name",
+      "description",
+      "modifications",
+      "data",
+      "ordered_by",
+      "tasted_by",
+      "reviews",
+      "documents",
+    ],
+    `${ORDER_ROWS} WHERE serving.visit_id = record.id AND ${servings}
+       ORDER BY ${first ? `(${first}) DESC,` : ""} serving.id`,
+  )}`;
 
 // Notes, newest first.
 const notes = (where: string) =>
@@ -452,29 +479,7 @@ const STATEMENTS: Readonly<Record<Type, (type: Type) => string>> = {
      WHERE record.id = ?1`,
 
   visit: (type) => `
-    SELECT record.id, record.date, record.kind, record.notes AS visit_notes, record.data,
-           record.restaurant_id, branch.name AS restaurant, branch.address,
-           ${documents(type)},
-           ${familyMembers("attendees", "SELECT family_member_id FROM visit_attendees WHERE visit_id = record.id")},
-           ${reviews("review.visit_id = record.id")},
-           ${list(
-             "orders",
-             [
-               "id",
-               "dish_id",
-               "dish",
-               "name",
-               "description",
-               "modifications",
-               "data",
-               "ordered_by",
-               "tasted_by",
-               "reviews",
-               "documents",
-             ],
-             `${ORDER_ROWS} WHERE serving.visit_id = record.id ORDER BY serving.id`,
-           )},
-           ${changes(type)}, record.created_at, record.updated_at
+    SELECT ${visitFields()}, ${changes(type)}, record.created_at, record.updated_at
       FROM visits AS record JOIN restaurants AS branch ON branch.id = record.restaurant_id
      WHERE record.id = ?1`,
 
@@ -546,7 +551,7 @@ const showingFromProperty = (row: SpaceRow) => ({
 
 // Cuts each list that has more entries than a list may, and says which ones were cut. The other
 // read tools call such a remark `note`. A record has Notes of its own, so here it is `lists_cut`.
-const cut = (record: JsonObject): JsonObject => {
+export const cutLists = (record: JsonObject): JsonObject => {
   const long = Object.entries(record).filter(
     (pair): pair is [string, unknown[]] => Array.isArray(pair[1]) && pair[1].length > MOST_ENTRIES,
   );
@@ -575,11 +580,21 @@ Every record comes back with its own fields, with \`data\` as an object and mone
 - A Schedule has the Work logged against it.
 - A Document has its text and what it is attached to. Its file is opened with get_document_link, which gives the User a link to it. A Note has what it is attached to.
 - A Visit lists meal photos and Receipts in documents. Each Order lists its own plate and menu photos, including inside a Visit. A Dish can have menu photos before anyone orders it.
-- A Restaurant has this branch's address, Dishes and recorded Visits. A Visit has its meal date, notes, attendees and Orders. On each Order, dish is the current Dish name. The name, description and modifications are from the meal. ordered_by includes those who shared it. tasted_by includes only those who tried a bite.
+- A Restaurant has this branch's address, Dishes and recorded Visits. Use get_dining_history to distinguish the last recorded Visit from someone's last Order and check for overlapping dates. A Visit has its meal date, notes, attendees and Orders. On each Order, dish is the current Dish name. The name, description and modifications are from the meal. ordered_by includes those who shared it. tasted_by includes only those who tried a bite.
 - Each Order and Visit lists its own Reviews with the Family member's name and id. A Visit rating is an explicit overall opinion. Read a Review by id for its Changes.
 - A Family member has aliases and may have stated tastes in \`data.dining\`. Only the Family member who represents the User has \`is_user\` set to 1. For others it is null. Pass their id as \`family_member\` to search for Items they own and Spaces they use. A Space lists them under \`family_members\` independently of Item ownership.
 
 A list with dates comes newest first. Newest is by the date as text, so Work dated only 2023 comes after Work dated 2023-06-12, and Work with no date comes last. A list has at most ${MOST_ENTRIES} entries, and \`lists_cut\` names the ones that were cut. A Document in a list comes without its text. Work's \`diy\` and a Schedule's \`active\` are 1 or 0. Pass the type and id of anything in a list back to get_record for the whole of it.`;
+
+// Keep plain text apart from the JSON list of Notes until after formatting.
+export const formatVisit = (row: object) => {
+  const { visit_notes, ...record } = formatRow(row);
+  return cutLists({
+    ...record,
+    notes: visit_notes,
+    orders: (record.orders as JsonObject[]).map(cutLists),
+  });
+};
 
 /**
  * Reads one record with what hangs off it, the way get_record returns it. A tool that saves a
@@ -595,10 +610,8 @@ export const readRecord = Effect.fnUntraced(function* (type: Type, id: string) {
   }
 
   const row = type === "space" ? showingFromProperty(found as SpaceRow) : found;
-  // Keep plain text apart from the JSON list of Notes until after formatting.
-  const { visit_notes, ...record } = formatRow({ type, ...row });
-  if (type === "visit") record.orders = (record.orders as JsonObject[]).map(cut);
-  return cut(visit_notes === undefined ? record : { ...record, notes: visit_notes });
+  if (type === "visit") return formatVisit({ type, ...row });
+  return cutLists(formatRow({ type, ...row }));
 });
 
 export const getRecord = defineTool({

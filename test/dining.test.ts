@@ -2,6 +2,7 @@ import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { RECORD_TYPES } from "../packages/core/src/records.ts";
 import { onDatabase } from "./support/database.ts";
+import { aFile, stored } from "./support/files.ts";
 import { test } from "./support/harness.ts";
 import { asClientWith, householdCommand, type Fields, type Listed } from "./support/household.ts";
 
@@ -12,8 +13,11 @@ const asClient = asClientWith(
     `DELETE FROM changes WHERE id IN (
      SELECT change_id FROM change_records
       WHERE json_extract(coalesce(after, before), '$.name') ${OURS}
+         OR json_extract(coalesce(after, before), '$.title') ${OURS}
          OR json_extract(coalesce(after, before), '$.family_member_id') IN (SELECT id FROM family_members WHERE name ${OURS})
          OR json_extract(coalesce(after, before), '$.notes') ${OURS})`,
+    `DELETE FROM documents WHERE title ${OURS}`,
+    `DELETE FROM upload_requests WHERE json_extract(request, '$.title') ${OURS}`,
     `DELETE FROM reviews WHERE family_member_id IN (SELECT id FROM family_members WHERE name ${OURS})`,
     `DELETE FROM orders WHERE visit_id IN (SELECT id FROM visits WHERE notes ${OURS})`,
     `DELETE FROM visits WHERE notes ${OURS}`,
@@ -304,6 +308,12 @@ test(
       const visit = { type: "visit", id: record.id };
       const branch = { type: "restaurant", id: record.restaurant_id };
       expect(record.orders).toHaveLength(50);
+      expect(
+        yield* call("get_dining_history", { restaurant: branch.id, family_member: "I" }),
+      ).toMatchObject({
+        last_order: { family_member_id: user, candidates: [] },
+        visits: [{ id: visit.id, orders: record.orders }],
+      });
       const links = saved.orders as { id: string; dish_id: string }[];
       expect(new Set(links.map((link) => link.dish_id)).size).toBe(50);
       for (const [at, link] of links.entries()) {
@@ -396,9 +406,58 @@ test(
       expect((yield* call("get_record", branch)).refused).toContain("no Restaurant");
       expect((yield* call("undo", { change_id: undone.change_id })).put_back).toHaveLength(102);
       expect(yield* call("get_record", visit)).toMatchObject({ notes, orders: record.orders });
+
+      const taster = made(
+        yield* call("save_family_member", {
+          name: "Testplate Lee",
+          data: { dining: false },
+        }),
+      );
+      yield* call("log_visit", { id: visit.id, orders: [{ dish: dish_id, tasted_by: [taster] }] });
+      const history = yield* call("get_dining_history", { family_member: taster });
+      expect(history).toMatchObject({
+        last_order: { family_member_id: taster, candidates: [] },
+        family_members: [{ id: taster, dining: false }, { id: kit }, { id: user }],
+        visits: [{ id: visit.id, lists_cut: expect.stringContaining("orders") }],
+      });
+      const [meal] = history.visits as { orders: Fields[] }[];
+      expect(meal.orders).toHaveLength(50);
+      expect(meal.orders[0]).toMatchObject({ dish_id, tasted_by: [{ id: taster }] });
     }),
   ),
 );
+
+const dinner = (kit: string) => ({
+  restaurant: north,
+  date: "2026-02-12",
+  notes:
+    "Testplate dinner. I want the ravioli next time because I loved my taste. Kit wants the bisque for the crab.",
+  orders: [
+    {
+      name: "Testplate Salmon",
+      description: "Cedar plank,  lemon\n& dill",
+      modifications: "no butter",
+      ordered_by: ["I"],
+      reviews: [{ family_member: "I", rating: 3.4, observations: "a little dry" }],
+    },
+    {
+      name: "Testplate Ravioli",
+      menu: { description: "Pumpkin ravioli with sage butter" },
+      ordered_by: [kit],
+      tasted_by: ["I"],
+      reviews: [{ family_member: "I", observations: "loved it" }],
+    },
+    {
+      name: "Testplate Calamari",
+      ordered_by: ["I", kit],
+      reviews: [
+        { family_member: "I", rating: 4.5 },
+        { family_member: kit, rating: 3.5 },
+      ],
+    },
+  ],
+  reviews: [{ family_member: "I", rating: 5, repeat: "no" }],
+});
 
 test(
   "one D1 recap keeps each person's Review on the serving or Visit through correction, deletion and undo",
@@ -412,34 +471,8 @@ test(
       });
       const user = made(max);
       const kit = made(yield* call("save_family_member", { name: "Testplate Kit" }));
-      const notes = "Testplate dinner. I want the ravioli next time because I loved my taste.";
-      const recap = {
-        restaurant: north,
-        notes,
-        orders: [
-          {
-            name: "Testplate Salmon",
-            ordered_by: ["I"],
-            reviews: [{ family_member: "I", rating: 3.4, observations: "a little dry" }],
-          },
-          {
-            name: "Testplate Ravioli",
-            menu: { description: "Pumpkin ravioli with sage butter" },
-            ordered_by: [kit],
-            tasted_by: ["I"],
-            reviews: [{ family_member: "I", observations: "loved it" }],
-          },
-          {
-            name: "Testplate Calamari",
-            ordered_by: ["I", kit],
-            reviews: [
-              { family_member: "I", rating: 4.5 },
-              { family_member: kit, rating: 3.5 },
-            ],
-          },
-        ],
-        reviews: [{ family_member: "I", rating: 5, repeat: "no" }],
-      };
+      const recap = dinner(kit);
+      const { notes } = recap;
       for (const rating of [0.9, 3.41, 5.1]) {
         const bad = yield* call("log_visit", {
           ...recap,
@@ -554,6 +587,189 @@ test(
         reviews: record.reviews,
       });
       expect(yield* call("get_record", { type: "family_member", id: user })).toEqual(max.record);
+    }),
+  ),
+);
+
+test(
+  "a fresh branch lookup recalls the last meal, my last Orders and both next-time remarks on D1",
+  asClient((call) =>
+    Effect.gen(function* () {
+      yield* householdCommand("remove");
+      const dining = { likes: { herbs: "fresh" } };
+      const user = made(
+        yield* call("save_family_member", {
+          name: "Testplate Max",
+          is_user: true,
+          data: { dining, birthday: "1999" },
+        }),
+      );
+      const kit = made(yield* call("save_family_member", { name: "Testplate Kit" }));
+      const recap = dinner(kit);
+      const saved = yield* call("log_visit", recap);
+      const { id, restaurant_id } = saved.record as Fields;
+      const [fish, pasta, shared] = saved.orders as { id: string; dish_id: string }[];
+      const photo = yield* stored(call, aFile(fish.id), {
+        title: "Testplate salmon",
+        kind: "photo",
+        attach_to: [{ type: "order", id: fish.id }],
+      });
+      const history = (input: Fields) => call("get_dining_history", input);
+      const branch = { restaurant: north };
+      const date = "2026-03-20";
+      yield* call("log_visit", {
+        ...branch,
+        date,
+        notes: "Testplate Kit's lunch",
+        orders: [{ dish: pasta.dish_id, ordered_by: [kit] }],
+      });
+      yield* call("log_visit", {
+        ...branch,
+        date: "2025",
+        notes: "Testplate takeout",
+        orders: [{ dish: fish.dish_id, ordered_by: [user] }],
+      });
+      yield* call("save_dish", {
+        id: fish.dish_id,
+        name: "Testplate Trout",
+        description: "Grilled",
+      });
+      const other = yield* call("log_visit", {
+        restaurant: south,
+        date: "2026-05-01",
+        notes: "Testplate South",
+        orders: [{ name: "Testplate Salmon", ordered_by: [user] }],
+      });
+      const count = call("query", { sql: "SELECT count(*) AS n FROM changes" });
+      const before = yield* count;
+      const ambiguous = yield* history({ restaurant: name.toUpperCase() });
+      expect(ambiguous.refused).toContain(north.address);
+      expect(ambiguous.refused).toContain(south.address);
+      const last_visit = {
+        ambiguous: false,
+        candidates: [{ date, restaurant_id, address: north.address }],
+      };
+      const last_order = {
+        family_member_id: user,
+        ambiguous: false,
+        candidates: [{ visit_id: id, date: recap.date, order_ids: [fish.id, shared.id] }],
+      };
+      const recalled = yield* history(branch);
+      expect(recalled).toMatchObject({
+        last_visit,
+        last_order,
+        visits: [
+          { date, orders: [{ dish_id: pasta.dish_id, ordered_by: [{ id: kit }], reviews: [] }] },
+          {
+            id,
+            date: recap.date,
+            notes: recap.notes,
+            address: north.address,
+            reviews: [{ family_member_id: user, rating: 5, repeat: "no" }],
+            orders: [
+              {
+                ...fish,
+                name: recap.orders[0].name,
+                description: recap.orders[0].description,
+                modifications: "no butter",
+                dish: "Testplate Trout",
+                documents: [{ id: photo, kind: "photo" }],
+                reviews: [
+                  {
+                    family_member_id: user,
+                    rating: 3.4,
+                    observations: "a little dry",
+                    repeat: null,
+                  },
+                ],
+              },
+              {
+                ...pasta,
+                ordered_by: [{ id: kit }],
+                tasted_by: [{ id: user }],
+                reviews: [{ family_member_id: user, observations: "loved it", rating: null }],
+              },
+              {
+                ...shared,
+                ordered_by: [{ id: kit }, { id: user }],
+                reviews: [
+                  { family_member_id: kit, rating: 3.5 },
+                  { family_member_id: user, rating: 4.5 },
+                ],
+              },
+            ],
+          },
+          { date: "2025", orders: [{ name: null, description: null }] },
+        ],
+      });
+      expect(recalled.family_members).toEqual([
+        { id: user, name: "Testplate Max", is_user: 1, dining },
+        { id: kit, name: "Testplate Kit", is_user: null, dining: null },
+      ]);
+      expect(yield* history({ restaurant: restaurant_id, family_member: "I" })).toMatchObject({
+        last_visit,
+        last_order,
+        visits: [{ id }, { date: "2025" }],
+      });
+      expect(yield* history({ ...branch, dish: pasta.dish_id, family_member: "I" })).toMatchObject({
+        last_order: { candidates: [] },
+        visits: [{ id, orders: [pasta] }],
+      });
+      expect(yield* history({ dish: pasta.dish_id, family_member: kit })).toMatchObject({
+        last_order: { candidates: [{ date }] },
+        visits: [{ date }, { id }],
+      });
+      expect(yield* count).toEqual(before);
+
+      const later = { ...branch, date: "2026-04-12", notes: "Testplate dinner again" };
+      yield* call("log_visit", {
+        ...later,
+        orders: [
+          {
+            dish: pasta.dish_id,
+            ordered_by: [user, kit],
+            reviews: [
+              { family_member: user, rating: 4 },
+              { family_member: kit, rating: 5 },
+            ],
+          },
+        ],
+      });
+      yield* call("log_visit", { ...later, notes: "Testplate lunch. Kit wants the pie." });
+      yield* call("delete_record", { type: "visit", id: (other.record as Fields).id });
+      expect(yield* history({ restaurant: south })).toMatchObject({
+        visits: [],
+        note: expect.stringContaining("no recorded Visits"),
+      });
+      expect(yield* history(branch)).toMatchObject({
+        last_visit: { ambiguous: true, candidates: [{ date: later.date }, { date: later.date }] },
+        last_order: { ambiguous: false, candidates: [{ date: later.date }] },
+      });
+      expect(yield* history({ dish: pasta.dish_id, family_member: "I" })).toMatchObject({
+        visits: [
+          { date: later.date, orders: [{ ordered_by: [{ id: kit }, { id: user }] }] },
+          { id, notes: recap.notes, orders: [{ tasted_by: [{ id: user }] }] },
+        ],
+      });
+      const { dining_comparison } = yield* call("get_schema", {});
+      const example = (dining_comparison as { sql: string }).sql;
+      const sql = example.replace("id1", user).replace("id2", kit);
+      expect(yield* call("query", { sql })).toEqual({
+        rows: [{ dish_id: pasta.dish_id, name: recap.orders[1].name, plates: 1 }],
+      });
+
+      yield* householdCommand("load");
+      expect(yield* call("search", { words: "Testplate", property: "Maple Street house" })).toEqual(
+        { results: [] },
+      );
+      expect(
+        yield* call("query", {
+          sql: "SELECT count(*) AS items, sum(price_cents) AS paid FROM inventory",
+        }),
+      ).toEqual({ rows: [{ items: 9, paid: 843398 }] });
+      expect(
+        yield* call("query", { sql: "SELECT title FROM work_log WHERE title LIKE 'Testplate%'" }),
+      ).toEqual({ rows: [] });
     }),
   ),
 );

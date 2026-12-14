@@ -3,6 +3,7 @@ import type { Tool } from "./tool.ts";
 import { addNote } from "./tools/add-note.ts";
 import { deleteRecord } from "./tools/delete-record.ts";
 import { gaps } from "./tools/gaps.ts";
+import { getDiningHistory } from "./tools/get-dining-history.ts";
 import { getDocumentLink } from "./tools/get-document-link.ts";
 import { getRecord } from "./tools/get-record.ts";
 import { getSchema } from "./tools/get-schema.ts";
@@ -59,6 +60,7 @@ export const tools: ReadonlyArray<Tool> = [
   query,
   search,
   getRecord,
+  getDiningHistory,
   gaps,
   walkTheHouse,
   saveProperty,

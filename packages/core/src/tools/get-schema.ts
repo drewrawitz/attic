@@ -248,6 +248,15 @@ export const getSchema = defineTool({
         dining:
           "Only visits record meals. Use visits.date for when the meal happened, even if logged later. visits.notes is plain text, including who wanted to try what next time and why. visit_attendees records attendance only. Each orders row is one serving at that Visit, with the name, description and modifications from that meal. Join order_members for who ordered it (several for a shared plate), order_tasters for who only tried it. Count shared Orders once by orders.id. Only family_members.is_user = 1 means the User. " +
           "In reviews, family_member_id identifies the reviewer. Join by order_id for a serving, including a taste, or by visit_id for an explicit overall opinion. Each Family member has at most one Review per Order or Visit. Read rating (1 through 5 with at most one decimal place), observations (their own words) and repeat (yes, no or maybe to ordering again or returning) independently. NULL means unstated. Keep stated tastes in family_members.data.dining separate from Reviews.",
+        dining_comparison: {
+          description:
+            "Dishes both people rated at least 4 out of 5, counting each qualifying Order once. Replace id1 and id2 with their Family member ids.",
+          sql: `SELECT o.dish_id, d.name, count(DISTINCT o.id) AS plates
+                  FROM orders o JOIN dishes d ON d.id = o.dish_id
+                  JOIN reviews r ON r.order_id = o.id
+                 WHERE r.family_member_id IN ('id1', 'id2') AND r.rating >= 4
+                 GROUP BY o.dish_id HAVING count(DISTINCT r.family_member_id) = 2`,
+        },
         dining_documents:
           "Join document_links.document_id to documents.id. entity_type and entity_id identify the target: 'order' for a plate or menu photo at that meal, 'dish' for a menu entry without an Order, 'visit' for a meal photo or Receipt. One menu page can link to several Orders. Dining alone uses no Property or Vendor.",
         family_links:
