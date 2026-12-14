@@ -627,6 +627,35 @@ it.effect("a decision resolves a tie, overlapping year or missing date, not a kn
   }).pipe(Effect.provide(TestDatabase)),
 );
 
+it.effect("an overlapping source cannot promote an installation older than known history", () =>
+  Effect.gen(function* () {
+    yield* garage;
+    yield* log({ ...installation, date: "2025-12" });
+    const resolve_current = [{ fact: "part:tires", use_new: true }];
+    const chosen = yield* log({ ...installation, date: "2025", resolve_current });
+    expect((yield* log({ ...installation, resolve_current })).refused).toContain("part:tires");
+    expect((yield* log(installation)).facts).toEqual({ current: [], historical: ["part:tires"] });
+    expect((yield* item).vehicle_fact_sources).toMatchObject([{ work_id: workId(chosen) }]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("undo cannot restore a source older than a backfill or bring back later history", () =>
+  Effect.gen(function* () {
+    yield* garage;
+    const first = yield* log({ ...installation, date: "2022" });
+    const latest = yield* log(installation);
+    const backfill = yield* log({ ...installation, date: "2024" });
+    const blocked = yield* reverse(latest.change_id);
+    expect(blocked.refused).toContain("part:tires");
+    expect(blocked.refused).toContain(workId(backfill));
+    expect((yield* item).vehicle_fact_sources).toMatchObject([{ work_id: workId(latest) }]);
+    const removed = yield* reverse(backfill.change_id);
+    expect((yield* reverse(latest.change_id)).change_id).toBeDefined();
+    expect((yield* reverse(removed.change_id)).refused).toContain("part:tires");
+    expect((yield* item).vehicle_fact_sources).toMatchObject([{ work_id: workId(first) }]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
 const renewal = { ...service, kind: "other", title: "Registration", purpose: "paperwork" };
 
 it.effect("the renewal date, not the longer expiration, determines current registration", () =>

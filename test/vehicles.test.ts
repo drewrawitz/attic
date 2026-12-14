@@ -327,6 +327,47 @@ test(
 );
 
 test(
+  "due follows the current renewal through backfill, blocked undo and restoration",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const car = yield* call("save_item", { name: "Testroad Sedan" });
+      const vehicle = (car.record as Fields).id;
+      const due = call("due", { days: 800 });
+      const year = Number(String((yield* due).today).slice(0, 4));
+      const renew = (date: string, registration_expires: string) =>
+        call("log_vehicle_service", {
+          vehicle,
+          title: "Testroad Renewal",
+          kind: "other",
+          purpose: "paperwork",
+          date,
+          registration_expires,
+        });
+      const deadlines = due.pipe(
+        Effect.map(({ deadlines }) => (deadlines as Listed[]).filter(({ id }) => id === vehicle)),
+      );
+      const expiry = (date: string) => [
+        { id: vehicle, reason: "registration_expires", date, approximate: true },
+      ];
+      const first = `${year + 1}-06`;
+      const current = `${year + 1}-03`;
+      yield* renew(`${year - 3}`, first);
+      const latest = yield* renew(`${year - 1}`, current);
+      const old = yield* renew(`${year - 2}`, `${year + 1}-09`);
+      expect(old.facts).toMatchObject({ historical: ["registration_expires"] });
+      expect(yield* deadlines).toMatchObject(expiry(current));
+      expect((yield* call("undo", { change_id: latest.change_id })).refused).toContain(
+        "registration_expires",
+      );
+      expect(yield* deadlines).toMatchObject(expiry(current));
+      yield* call("undo", { change_id: old.change_id });
+      yield* call("undo", { change_id: latest.change_id });
+      expect(yield* deadlines).toMatchObject(expiry(first));
+    }),
+  ),
+);
+
+test(
   "D1 rolls back the whole visit at the Item and final source writes, then saves and undoes 50 Parts",
   asClient((call) =>
     Effect.gen(function* () {

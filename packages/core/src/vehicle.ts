@@ -29,6 +29,21 @@ export const vehicleWith = Effect.fnUntraced(function* (id: string) {
 
 export const sameJson = Equal.equals;
 
+// ISO periods overlap exactly when one date is a prefix of the other.
+export const later = (a: string | null, b: string | null) =>
+  a !== null && b !== null && a > b && !a.startsWith(b);
+
+// A save checks the other visits. Undo checks the visits that would remain.
+// The latest date can rule out a source, never choose one among overlapping dates.
+export const VEHICLE_EVENTS = `
+  SELECT item_id, work_id, date, 'registration_expires' AS fact FROM visits
+   WHERE json_type(data, '$.vehicle_service.registration_expires') = 'text'
+  UNION ALL
+  SELECT item_id, work_id, date, 'part:' || (entry.value ->> '$.installed_part.slug')
+    FROM visits, json_each(data, '$.vehicle_service.services') AS entry
+   WHERE typeof(entry.key) = 'integer' AND entry.type = 'object'
+     AND json_type(entry.value, '$.installed_part.slug') = 'text'`;
+
 // The service slug says what was done. The Part slug identifies what was installed.
 export const factsIn = (recap: unknown) => {
   const facts: [string, JsonObject | string][] = [];

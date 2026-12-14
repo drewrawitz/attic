@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import type { JsonObject } from "./output.ts";
 import { SHAPES, snapshot } from "./records.ts";
 import { compact } from "./sql.ts";
-import { factsIn, sourceAgrees } from "./vehicle.ts";
+import { factsIn, later, sourceAgrees, VEHICLE_EVENTS } from "./vehicle.ts";
 
 // Check the sources that would survive the undo. A source the Change touched comes
 // from its before snapshot alone. A source outside it can still be affected from
@@ -13,20 +13,34 @@ const AFFECTED = compact(`
   WITH touched AS (
     SELECT entity_type AS type, entity_id AS id, before
       FROM change_records WHERE change_id = ?1
-  ), sources (id, item_id, work_id) AS (
-    SELECT id, json_extract(before, '$.item_id'), json_extract(before, '$.work_id')
+  ), restored AS (
+    SELECT item.value AS item_id, touched.id AS work_id, before ->> 'date' AS date,
+           before -> 'data' AS data
+      FROM touched, json_each(before, '$.items') AS item
+     WHERE touched.type = 'work' AND before -> '$.data.vehicle_service' IS NOT NULL
+  ), sources (id, item_id, work_id, fact) AS (
+    SELECT id, before ->> 'item_id', before ->> 'work_id', before ->> 'fact'
       FROM touched WHERE type = 'vehicle_fact_source' AND before IS NOT NULL
     UNION ALL
-    SELECT id, item_id, work_id FROM vehicle_fact_sources
+    SELECT id, item_id, work_id, fact FROM vehicle_fact_sources
      WHERE (item_id IN (SELECT id FROM touched WHERE type = 'item')
+         OR item_id IN (SELECT item_id FROM restored)
          OR work_id IN (SELECT id FROM touched WHERE type = 'work'))
        AND id NOT IN (SELECT id FROM touched WHERE type = 'vehicle_fact_source')
+  ), visits AS (
+    SELECT * FROM restored WHERE date IS NOT NULL
+    UNION ALL
+    SELECT item_id, work_id, date, data FROM work JOIN work_items ON work.id = work_id
+     WHERE item_id IN (SELECT item_id FROM sources) AND date IS NOT NULL
+       AND work_id NOT IN (SELECT id FROM touched WHERE type = 'work')
+  ), events AS (${VEHICLE_EVENTS}), latest AS (
+    SELECT item_id, fact, work_id, max(date) AS date FROM events GROUP BY item_id, fact
   ), needed (type, id) AS (
     SELECT 'vehicle_fact_source', id FROM sources
     UNION SELECT 'item', item_id FROM sources
     UNION SELECT 'work', work_id FROM sources
   )
-  SELECT needed.type, needed.id,
+  SELECT needed.type, needed.id, latest.date, latest.work_id,
          CASE WHEN touched.id IS NOT NULL THEN touched.before
               WHEN needed.type = 'item' THEN
                 (SELECT ${snapshot(SHAPES.item)} FROM items AS record WHERE record.id = needed.id)
@@ -34,7 +48,9 @@ const AFFECTED = compact(`
                 (SELECT ${snapshot(SHAPES.work)} FROM work AS record WHERE record.id = needed.id)
               ELSE (SELECT ${snapshot(SHAPES.vehicle_fact_source)} FROM vehicle_fact_sources AS record WHERE record.id = needed.id)
           END AS state
-    FROM needed LEFT JOIN touched USING (type, id)`);
+    FROM needed LEFT JOIN touched USING (type, id)
+    LEFT JOIN sources ON needed.type = 'vehicle_fact_source' AND sources.id = needed.id
+    LEFT JOIN latest ON latest.item_id = sources.item_id AND latest.fact = sources.fact`);
 
 // Only look through history on refusal. A later edit to another service on the
 // same Work must not hide the correction to this particular Part.
@@ -83,22 +99,24 @@ export const vehicleConflicts = Effect.fnUntraced(function* (change: string) {
     type: "vehicle_fact_source" | "item" | "work";
     id: string;
     state: string | null;
+    date: string | null;
+    work_id: string | null;
   }>(AFFECTED, [change]);
   const items = new Map<string, { name: string; scope: string; data: JsonObject }>();
   const work = new Map<
     string,
-    { title: string; items: string[]; facts: ReturnType<typeof factsIn> }
+    { title: string; items: string[]; date: string | null; facts: ReturnType<typeof factsIn> }
   >();
-  const sources: Source[] = [];
-  for (const { type, id, state } of rows) {
+  const sources: { row: Source; latest: string | null; date: string | null }[] = [];
+  for (const { type, id, state, date, work_id } of rows) {
     if (state === null) continue;
     if (type === "item") items.set(id, JSON.parse(state));
     else if (type === "work") {
-      const { title, items, data } = JSON.parse(state);
-      work.set(id, { title, items, facts: factsIn(data.vehicle_service) });
-    } else sources.push(JSON.parse(state));
+      const { title, items, data, date } = JSON.parse(state);
+      work.set(id, { title, items, date, facts: factsIn(data.vehicle_service) });
+    } else sources.push({ row: JSON.parse(state), latest: work_id, date });
   }
-  const conflicts = sources.flatMap((row) => {
+  const conflicts = sources.flatMap(({ row, latest, date }) => {
     const { item_id, work_id, fact } = row;
     const item = items.get(item_id);
     const source = work.get(work_id);
@@ -109,6 +127,8 @@ export const vehicleConflicts = Effect.fnUntraced(function* (change: string) {
       problem = "the Work must be linked to this Item alone";
     } else if (!sourceAgrees(fact, item.data, source.facts)) {
       problem = "the value would not match the Work";
+    } else if (later(date, source.date)) {
+      problem = `the source would predate Work ${latest} (${date})`;
     } else return [];
 
     const message = `${fact} on Item "${item?.name ?? item_id}" (${item_id}), from Work "${source?.title ?? work_id}" (${work_id}): ${problem}.`;
@@ -119,9 +139,9 @@ export const vehicleConflicts = Effect.fnUntraced(function* (change: string) {
     CORRECTIONS,
     [change, JSON.stringify(conflicts.map(({ row }) => row))],
   );
-  const later = new Map(corrections.map(({ source_id, changed_by }) => [source_id, changed_by]));
+  const changes = new Map(corrections.map(({ source_id, changed_by }) => [source_id, changed_by]));
   return conflicts.map(({ row, message }) => {
-    const correction = later.get(row.id);
+    const correction = changes.get(row.id);
     return correction ? `${message} Check the later Change "${correction}".` : message;
   });
 });

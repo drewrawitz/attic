@@ -4,7 +4,14 @@ import { isObject, type JsonObject } from "./output.ts";
 import { SHAPES } from "./records.ts";
 import { insertRow, updatedNow, updateRow, type SaveStep } from "./save.ts";
 import { ToolError } from "./tool.ts";
-import { factsIn, sameJson, sourceAgrees, type vehicleWith } from "./vehicle.ts";
+import {
+  factsIn,
+  later,
+  sameJson,
+  sourceAgrees,
+  VEHICLE_EVENTS,
+  type vehicleWith,
+} from "./vehicle.ts";
 import { Ids } from "./write.ts";
 
 type Vehicle = Effect.Success<ReturnType<typeof vehicleWith>>;
@@ -42,31 +49,18 @@ const sourcesFor = Effect.fnUntraced(function* (item: Vehicle, work: string, key
   return { sources, supplied };
 });
 
-// ISO periods overlap exactly when one date is a prefix of the other.
-const later = (a: string | null, b: string | null) =>
-  a !== null && b !== null && a > b && !a.startsWith(b);
-
 const conflict = (work: string, fact: string, why: string) =>
   new ToolError({
     message: `Work ${work}: ${why} for ${fact}. Correct the original Work without changing which visit is current, or undo its Change first.`,
   });
 
-// Moving the source itself back in time must not put it before another installation.
-// Only a date correction needs this look through history. Return one row per affected fact.
 const latestOthers = Effect.fnUntraced(function* (vehicle: string, work: string, facts: string[]) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ fact: string; date: string }>`
-    WITH others AS (
-      SELECT date, data FROM work WHERE id <> ${work} AND date IS NOT NULL
-        AND id IN (SELECT work_id FROM work_items WHERE item_id = ${vehicle})
-    ), events AS (
-      SELECT date, 'registration_expires' AS fact FROM others
-       WHERE data ->> '$.vehicle_service.registration_expires' IS NOT NULL
-      UNION ALL
-      SELECT date, 'part:' || (entry.value ->> '$.installed_part.slug')
-        FROM others, json_each(data, '$.vehicle_service.services') AS entry
-       WHERE entry.type = 'object'
-    )
+    WITH visits AS (
+      SELECT item_id, work_id, date, data FROM work JOIN work_items ON work.id = work_id
+       WHERE item_id = ${vehicle} AND work_id <> ${work} AND date IS NOT NULL
+    ), events AS (${sql.literal(VEHICLE_EVENTS)})
     SELECT fact, max(date) AS date FROM events
      WHERE fact IN (SELECT value FROM json_each(${JSON.stringify(facts)})) GROUP BY fact`;
   return new Map(rows.map(({ fact, date }) => [fact, date]));
@@ -88,13 +82,6 @@ export const planVehicleFacts = Effect.fnUntraced(function* (
     if (!next.has(fact)) return yield* conflict(work, fact, "cannot remove the current value");
   }
   const redated = before && before.date !== date;
-  if (redated && supplied.length && date) {
-    const others = yield* latestOthers(item.id, work, supplied);
-    for (const [fact, other] of others) {
-      if (later(other, date)) return yield* conflict(work, fact, `date would precede ${other}`);
-    }
-  }
-
   const parts = isObject(item.data.parts) ? item.data.parts : {};
   const decisions = new Map<string, boolean | undefined>();
   for (const fact of next.keys()) {
@@ -117,6 +104,23 @@ export const planVehicleFacts = Effect.fnUntraced(function* (
           ? item.data.registration_expires != null
           : Object.hasOwn(parts, fact.slice("part:".length));
       decisions.set(fact, date && !present ? true : undefined);
+    }
+  }
+  // Even when the chosen source only says 2025, a known December installation
+  // rules out a March backfill. Check before offering a choice or moving a source.
+  const check = [...next.keys()].filter((fact) =>
+    sources.get(fact)?.work_id === work
+      ? redated
+      : !sources.has(fact) || decisions.get(fact) === undefined,
+  );
+  if (date && check.length) {
+    const others = yield* latestOthers(item.id, work, check);
+    for (const [fact, other] of others) {
+      if (!later(other, date)) continue;
+      if (sources.get(fact)?.work_id === work) {
+        return yield* conflict(work, fact, `date would precede ${other}`);
+      }
+      decisions.set(fact, false);
     }
   }
   const invalid = resolutions.flatMap(({ fact, use_new }, at) => {
