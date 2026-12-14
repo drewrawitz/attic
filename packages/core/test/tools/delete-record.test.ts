@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Arbitrary, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { term, type Listed } from "../../src/records.ts";
 import { addNote } from "../../src/tools/add-note.ts";
@@ -1204,6 +1204,166 @@ const documentsNow = Effect.gen(function* () {
      ORDER BY document.id`;
   return rows.map(({ on, ...row }) => ({ ...row, on: JSON.parse(on) as string[] }));
 });
+
+const itemStep = Arbitrary.schema(
+  Schema.Literals([
+    "delete bike",
+    "delete helmet",
+    "merge Vendors",
+    "merge Categories",
+    "merge Items",
+    "undo",
+    "undo first",
+    "redo",
+  ]),
+);
+
+it.effect.prop(
+  "Item deletion, merges and undo preserve exactly the records still in use",
+  { steps: Arbitrary.array(itemStep, { minLength: 1, maxLength: 12 }) },
+  ({ steps }) =>
+    Effect.gen(function* () {
+      yield* calling(saveProperty)({ name: "Maple Street house" });
+      const [shop] = created(yield* calling(saveVendor)({ name: "Wheel Works" }));
+      const [duplicate, contact] = created(
+        yield* calling(saveVendor)({ name: "Wheelworks", note: "Ask for Lee." }),
+      );
+      const [bike, lock] = created(
+        yield* calling(saveItem)({
+          name: "Bike",
+          bought_from: duplicate.name,
+          category: "fitness",
+          extra_categories: ["sports"],
+          note: "Lock included.",
+        }),
+      );
+      const [helmet] = created(
+        yield* calling(saveItem)({
+          name: "Helmet",
+          bought_from: duplicate.name,
+          category: "sports",
+          extra_categories: ["fitness"],
+        }),
+      );
+      const [fitting, strap] = created(
+        yield* calling(logWork)({
+          kind: "other",
+          title: "Fitted both",
+          item_ids: [bike.id, helmet.id],
+          vendor: duplicate.name,
+          clear: ["property"],
+          note: "New strap.",
+        }),
+      );
+      const [rack] = created(
+        yield* calling(logWork)({
+          kind: "improvement",
+          title: "Installed rack",
+          item_ids: [bike.id],
+        }),
+      );
+      const receipt = yield* filing("Receipt", duplicate);
+      yield* attaching(receipt, bike);
+      yield* attaching(receipt, fitting);
+      const initial = yield* counting;
+
+      const operations = {
+        "delete bike": { type: "item", id: bike.id },
+        "delete helmet": { type: "item", id: helmet.id },
+        "merge Vendors": { type: "vendor", id: duplicate.id, replacement: shop.id },
+        "merge Categories": { type: "category", id: "fitness", replacement: "sports" },
+      } as const;
+      type Move = { action: keyof typeof operations; change: string };
+      const active: Move[] = [];
+      const undone: Move[] = [];
+      const applied = (action: Move["action"]) => active.some((move) => move.action === action);
+      let changes = Number(initial.changes);
+      for (const action of steps) {
+        if (action === "merge Items") {
+          const result = yield* deleting({ type: "item", id: bike.id, replacement: helmet.id });
+          expect(result.refused).toContain("`replacement` is only for");
+        } else if (action === "undo first" && active.length > 1) {
+          // The first merge touched both Items. A first deletion shares Work with the
+          // other deletion, and cannot restore an Item whose Vendor or Category is gone.
+          const result = yield* undoing(active[0].change);
+          expect(result.refused).toMatch(/changed again since|not there now/);
+        } else if (action === "undo" || action === "undo first" || action === "redo") {
+          const [from, to] = action === "redo" ? [undone, active] : [active, undone];
+          const move = from.pop();
+          if (!move) continue;
+          const result = yield* undoing(move.change);
+          expect(result.refused).toBeUndefined();
+          to.push({ action: move.action, change: result.change_id as string });
+          changes++;
+        } else {
+          const target = operations[action];
+          const result = yield* deleting(target);
+          if (applied(action)) {
+            expect(result.refused).toContain(`no ${term(target.type)}`);
+          } else {
+            expect(result.refused).toBeUndefined();
+            active.push({ action, change: result.change_id as string });
+            undone.length = 0;
+            changes++;
+          }
+        }
+
+        // Derive the expected links from what survives, independently of the Change log.
+        const hasBike = !applied("delete bike");
+        const hasHelmet = !applied("delete helmet");
+        const surviving = [bike, helmet].filter((item) => (item === bike ? hasBike : hasHelmet));
+        const items = surviving.map(({ id }) => ({ id }));
+        const vendor = applied("merge Vendors") ? shop : duplicate;
+        const merged = applied("merge Categories");
+        for (const item of [bike, helmet]) {
+          const record = yield* getting("item", item.id);
+          if (!surviving.includes(item)) {
+            expect(record.refused).toContain("no Item");
+          } else {
+            expect(record).toMatchObject({
+              vendor_id: vendor.id,
+              category_id: merged || item === helmet ? "sports" : "fitness",
+              extra_categories: merged ? [] : [{ id: item === bike ? "sports" : "fitness" }],
+              notes: item === bike ? [{ id: lock.id }] : [],
+            });
+          }
+        }
+        expect(yield* getting("vendor", vendor.id)).toMatchObject({
+          items,
+          notes: [{ id: contact.id }],
+        });
+        expect(yield* getting("work", rack.id)).toMatchObject({
+          items: hasBike ? [{ id: bike.id }] : [],
+        });
+        const work = yield* getting("work", fitting.id);
+        if (items.length) {
+          expect(work).toMatchObject({ items, vendor_id: vendor.id, notes: [{ id: strap.id }] });
+        } else {
+          expect(work.refused).toContain("no Work");
+        }
+        expect(yield* documentsNow).toEqual(
+          items.length
+            ? [
+                {
+                  id: receipt.id,
+                  status: "filed",
+                  vendor_id: vendor.id,
+                  on: [...(hasBike ? [`item ${bike.id}`] : []), `work ${fitting.id}`],
+                },
+              ]
+            : [],
+        );
+        expect(yield* counting).toMatchObject({
+          changes,
+          items: items.length,
+          vendors: vendor === shop ? 1 : 2,
+          categories: Number(initial.categories) - Number(merged),
+          notes: 1 + Number(hasBike) + Number(items.length > 0),
+        });
+      }
+    }).pipe(Effect.provide(TestDatabase)),
+  { arbitrary: { runs: 100, seed: "items", size: 50 }, timeout: 30_000 },
+);
 
 it.effect("a Document is deleted with its links, in one Change, and undo puts both back", () =>
   Effect.gen(function* () {

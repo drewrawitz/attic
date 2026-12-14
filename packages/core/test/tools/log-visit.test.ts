@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { DateTime, Effect, Layer } from "effect";
+import { Arbitrary, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
@@ -583,6 +583,106 @@ it.effect(
       expect(yield* visit()).toMatchObject(restored);
       expect((yield* reverse(original.change_id)).taken_out).toHaveLength(6);
     }).pipe(Effect.provide(TestDatabase)),
+);
+
+const step = Arbitrary.schema(
+  Schema.Literals(["share", "swap", "Kit ordered", "rate", "delete", "undo", "redo", "retry"]),
+);
+
+it.effect.prop(
+  "a Visit matches its model after every correction, deletion, undo and retry",
+  { steps: Arbitrary.array(step, { minLength: 1, maxLength: 12 }) },
+  ({ steps }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* family;
+      const meal = {
+        restaurant,
+        idempotency_key: "lunch",
+        orders: [{ ...plate, ordered_by: ["kit"], tasted_by: ["I"] }, plate],
+      };
+      const original = yield* log(meal);
+      const { id } = original.record as { id: string };
+      const [first, second] = original.orders as { id: string }[];
+
+      // Only the first serving changes. The model keeps its own history, never Attic's snapshots.
+      type Serving = { ordered_by: (typeof kit)[]; tasted_by: (typeof kit)[]; rating?: number };
+      type Move = { change: string; before: Serving | null };
+      let serving: Serving | null = { ordered_by: [kit], tasted_by: [user] };
+      const past: Move[] = [{ change: original.change_id as string, before: null }];
+      const future: Move[] = [];
+      let changes = 1;
+      for (const action of steps) {
+        if (action === "retry") {
+          expect(yield* log(meal)).toMatchObject({ replayed: true, change_id: original.change_id });
+        } else if (action === "undo" || action === "redo") {
+          // Redo means undoing the undo. Only choose a target that exists in this history.
+          const [from, to] = action === "undo" ? [past, future] : [future, past];
+          const move = from.pop();
+          if (!move) continue;
+          const result = yield* reverse(move.change);
+          expect(result.refused).toBeUndefined();
+          to.push({ change: result.change_id as string, before: serving });
+          serving = move.before;
+          changes++;
+        } else {
+          const edit = (fields: object) => log({ id, orders: [{ id: first.id, ...fields }] });
+          const result = yield* {
+            share: edit({ ordered_by: ["I", "kit"], tasted_by: [] }),
+            swap: edit({ ordered_by: ["I"], tasted_by: ["kit"] }),
+            "Kit ordered": edit({ ordered_by: ["kit"] }),
+            rate: edit({ reviews: [{ family_member: "kit", rating: 4.5 }] }),
+            delete: remove("visit", id),
+          }[action];
+          if (!serving) {
+            expect(result.refused).toContain("no Visit");
+          } else if (action === "Kit ordered" && serving.tasted_by.includes(kit)) {
+            expect(result.refused).toContain("both ordered_by and tasted_by");
+          } else {
+            expect(result.refused).toBeUndefined();
+            past.push({ change: result.change_id as string, before: serving });
+            future.length = 0;
+            changes++;
+            serving = {
+              share: { ...serving, ordered_by: [kit, user], tasted_by: [] },
+              swap: { ...serving, ordered_by: [user], tasted_by: [kit] },
+              "Kit ordered": { ...serving, ordered_by: [kit] },
+              rate: { ...serving, rating: 4.5 },
+              delete: null,
+            }[action];
+          }
+        }
+
+        const visit = yield* get("visit", id);
+        if (serving) {
+          const { rating, ...roles } = serving;
+          expect(visit.orders).toMatchObject([
+            {
+              id: first.id,
+              ...roles,
+              reviews: rating ? [{ family_member_id: "kit", rating }] : [],
+            },
+            { id: second.id, ordered_by: [], tasted_by: [], reviews: [] },
+          ]);
+        } else {
+          expect(visit.refused).toContain("no Visit");
+        }
+        // A replay must not create a second meal, even if the original is gone.
+        expect(
+          yield* sql`SELECT (SELECT count(*) FROM changes) AS changes,
+          (SELECT count(*) FROM visits) AS visits, (SELECT count(*) FROM orders) AS orders,
+          (SELECT count(*) FROM reviews) AS reviews`,
+        ).toEqual([
+          {
+            changes,
+            visits: serving ? 1 : 0,
+            orders: serving ? 2 : 0,
+            reviews: serving?.rating ? 1 : 0,
+          },
+        ]);
+      }
+    }).pipe(Effect.provide(TestDatabase)),
+  { arbitrary: { runs: 100, seed: "visit", size: 50 }, timeout: 30_000 },
 );
 
 it.effect("indexed errors leave no new branch, meal, menu or Change", () =>
