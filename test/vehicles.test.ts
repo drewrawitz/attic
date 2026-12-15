@@ -635,12 +635,24 @@ test(
       const saved = yield* call("log_vehicle_service", recap);
       expect(saved.created).toHaveLength(52);
       expect(saved.updated).toMatchObject([{ type: "item", id: vehicle }]);
-      expect((yield* call("undo", { change_id: saved.change_id })).taken_out).toHaveLength(52);
+      const reversed = yield* call("undo", { change_id: saved.change_id });
+      expect(reversed.taken_out).toHaveLength(52);
       expect(yield* call("get_record", { type: "item", id: vehicle })).toMatchObject({
         work: [],
         vehicle_fact_sources: [],
         data: {},
       });
+      // Restoring all 50 pointers checks the Item and its source Work together.
+      expect((yield* call("undo", { change_id: reversed.change_id })).put_back).toHaveLength(52);
+      const source_work_id = (saved.record as Listed).id;
+      expect((yield* call("get_vehicle", { vehicle })).parts).toEqual(
+        Object.fromEntries(
+          recap.services.map(({ installed_part: { slug, name } }) => [
+            slug,
+            { name, source_work_id },
+          ]),
+        ),
+      );
     }),
   ),
 );
