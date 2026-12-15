@@ -595,6 +595,94 @@ test(
 );
 
 test(
+  "shop hints and registration follow the car independently through a move, undo and sale",
+  asClient((call) =>
+    Effect.gen(function* () {
+      const name = "Testroad Coupe";
+      const car = yield* call("save_item", { name, clear: ["property"] });
+      expect(car.record).toMatchObject({ property_id: null });
+      const vehicle = (car.record as Listed).id;
+      const due = call("due", { days: 90 });
+      const { today, through } = yield* due;
+      const month = String(through).slice(0, 7);
+      const year = Number(String(today).slice(0, 4));
+      const renew = (date: string, registration_expires: string) =>
+        call("log_vehicle_service", {
+          vehicle,
+          title: "Testroad Renewal",
+          kind: "other",
+          purpose: "paperwork",
+          date,
+          registration_expires,
+        });
+      yield* renew(`${year - 2}`, month);
+      const oil = {
+        service: "oil",
+        description: "Oil or 53,250 miles",
+        at_miles: 53250,
+        whichever_first: true,
+      };
+      const filter = { service: "filter", description: "Replace cabin filter", declined: true };
+      const visit = { vehicle, title: "Testroad Inspection", kind: "inspection" };
+      const saved = yield* call("log_vehicle_service", {
+        ...visit,
+        date: `${year - 1}`,
+        recommendations: [
+          { ...oil, next_due: month },
+          { service: "rotation", description: "Rotate in 5,000 miles", in_miles: 5000 },
+          { ...filter, next_due: month },
+        ],
+      });
+      const id = (saved.record as Listed).id;
+      const dates = due.pipe(
+        Effect.map(({ hints, deadlines }) => ({
+          hints: (hints as Listed[]).filter((hint) => hint.id === id),
+          deadlines: (deadlines as Listed[]).filter((deadline) => deadline.id === vehicle),
+        })),
+      );
+      const coupe = { type: "item", id: vehicle, name };
+      const hint = {
+        type: "work",
+        id,
+        name: visit.title,
+        targets: [coupe],
+        reason: "next_due",
+        work_date: `${year - 1}`,
+        date: month,
+        approximate: true,
+        status: "open",
+        matches: [],
+      };
+      const hints = [
+        { ...hint, ...oil, recommendation_index: 0 },
+        { ...hint, ...filter, recommendation_index: 2 },
+      ];
+      const deadlines = [
+        { ...coupe, reason: "registration_expires", date: month, approximate: true },
+      ];
+      expect(yield* dates).toEqual({ hints, deadlines });
+      const moved = yield* call("save_item", { id: vehicle, property: "Elm Court apartment" });
+      expect(moved.record).toMatchObject({ property: "Elm Court apartment" });
+      expect(yield* dates).toEqual({ hints, deadlines });
+      const done = yield* call("log_vehicle_service", {
+        ...visit,
+        date: today,
+        services: [{ slug: "oil" }],
+      });
+      expect(yield* dates).toEqual({ hints: [hints[1]], deadlines });
+      const renewal = yield* renew(String(today), `${year + 2}-06`);
+      expect(yield* dates).toEqual({ hints: [hints[1]], deadlines: [] });
+      yield* call("undo", { change_id: done.change_id });
+      expect(yield* dates).toEqual({ hints, deadlines: [] });
+      yield* call("undo", { change_id: renewal.change_id });
+      expect(yield* dates).toEqual({ hints, deadlines });
+      yield* call("save_item", { id: vehicle, status: "sold" });
+      expect(yield* dates).toEqual({ hints: [], deadlines: [] });
+    }),
+  ),
+);
+
+test(
   "D1 rolls back the whole visit at the Item and final source writes, then saves and undoes 50 Parts",
   asClient((call) =>
     Effect.gen(function* () {
