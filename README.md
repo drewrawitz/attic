@@ -20,6 +20,8 @@ For a replacement, include the Part on the service, for example `{"slug":"mount-
 
 Record the shop's advice separately, for example `recommendations: [{"service":"oil-change","description":"Change at 53,250 miles or in March, whichever comes first.","at_miles":53250,"next_due":"2027-03","whichever_first":true}]`. At 52,800 miles that leaves 450 miles to the mileage limit. March still matters. For “in 5,000 miles” use `in_miles: 5000` instead of `at_miles`. Only a reliable reading from that visit can establish the threshold.
 
+Ask “What should I take care of in the next 90 days?” with `due` and `days: 90`. March appears as an approximate hint once the window reaches it. Registration appears separately under deadlines. A later oil change clears the hint and leaves the original advice in `get_vehicle`. Mileage alone never puts a service on the calendar.
+
 Ask “Where can I get the next rotation?” with `get_vehicle`, `section: "advice"` and `service: "tire-rotation"`. Include `benefits: [{"service":"tire-rotation","description":"Free rotations for the life of this set"}]` on the installation service to keep the terms with that purchase. The answer points to the shop and Documents for the current set. Check eligibility with the shop. History keeps the original terms after a replacement.
 
 Ask “When was the last rotation?” with `get_vehicle`, `section: "history"` and `service: "tire-rotation"`. Each match shows the whole visit, including the other services and links to its Documents. Follow `next_offset` for older Work. Omit `service` to include unstructured Work and see Costs across all pages, with shared expenses separate.

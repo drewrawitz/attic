@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest";
 import { DateTime, Effect, Layer } from "effect";
-import { SqlClient } from "effect/sql";
+import { SqlClient, Statement } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { due } from "../../src/tools/due.ts";
+import { logVehicleService } from "../../src/tools/log-vehicle-service.ts";
+import { undo } from "../../src/tools/undo.ts";
 import { answer, callAsClient, todayIs } from "../call.ts";
 import { TestDatabase } from "../TestDatabase.ts";
 
@@ -150,6 +152,190 @@ it.effect(
     }).pipe(Effect.provide(TestDatabase)),
 );
 
+const visit = (fields: object) =>
+  callAsClient(logVehicleService, {
+    vehicle: "car",
+    title: "Inspection",
+    kind: "inspection",
+    date: "2026-04",
+    ...fields,
+  }).pipe(Effect.map(answer));
+
+it.effect("only explicit shop dates through the local horizon are hints, once per suggestion", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO items (id, name) VALUES ('car', 'Wagon')`;
+    const oil = {
+      description: "Oil by June or 53,250 miles",
+      service: "oil-change",
+      at_miles: 53250,
+      whichever_first: true,
+    };
+    const filter = { description: "Replace filter", service: "filter", declined: true };
+    const saved = yield* visit({
+      recommendations: [
+        { ...oil, next_due: "2026-06" },
+        { description: "Rotate tires", service: "rotation", in_miles: 5000 },
+        { description: "Next time, around 2026-05-20" },
+        { ...filter, next_due: "2026-06" },
+        { next_due: "2026-06", ...oil },
+        { description: "Check belts", service: "belts", next_due: "2026-05-12" },
+        { description: "Check noise", next_due: "2026-06-11", in_miles: 1000 },
+        { description: "Check paint", next_due: "2026-06-12" },
+        { description: "Check pads", service: "pads", next_due: "2026-05-11" },
+      ],
+    });
+    const id = (saved.record as { id: string }).id;
+    const source = {
+      type: "work",
+      id,
+      name: "Inspection",
+      reason: "next_due",
+      work_date: "2026-04",
+      targets: [{ type: "item", id: "car", name: "Wagon" }],
+      status: "open",
+      matches: [],
+    };
+    const june = { ...source, date: "2026-06", approximate: true };
+    const past = {
+      ...source,
+      date: "2026-05-11",
+      recommendation_index: 8,
+      description: "Check pads",
+      service: "pads",
+    };
+    const today = {
+      ...source,
+      date: "2026-05-12",
+      recommendation_index: 5,
+      description: "Check belts",
+      service: "belts",
+    };
+    yield* sql`PRAGMA query_only = ON`;
+    yield* TestClock.setTime(Date.parse("2026-05-13T03:59:59Z"));
+    const local = Layer.orDie(DateTime.layerCurrentZoneNamed("America/New_York"));
+    expect((yield* asking({ days: 0 }).pipe(Effect.provide(local))).hints).toEqual([past, today]);
+    let reads = 0;
+    const result = yield* asking().pipe(
+      Effect.provide(local),
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        reads++;
+        return Effect.succeed(statement);
+      }),
+    );
+    expect(reads).toBe(1);
+    expect(result).toEqual({
+      today: "2026-05-12",
+      through: "2026-06-11",
+      schedules: [],
+      deadlines: [],
+      hints: [
+        past,
+        today,
+        { ...june, ...oil, recommendation_index: 0 },
+        { ...june, ...filter, recommendation_index: 3 },
+        {
+          ...source,
+          date: "2026-06-11",
+          recommendation_index: 6,
+          description: "Check noise",
+          in_miles: 1000,
+          status: "uncertain",
+          uncertainty: "Missing service slug.",
+        },
+      ],
+    });
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("checks all visits on the right vehicle, including advice outside the horizon", () =>
+  Effect.gen(function* () {
+    yield* todayIs("2026-05-12");
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO items (id, name) VALUES ('car', 'Wagon'), ('other', 'Wagon')`;
+    const oil = { service: "oil", description: "Change oil", next_due: "2026-05" };
+    const brakes = { service: "front-brakes", description: "Check fronts", next_due: "2026-05" };
+    const first = yield* visit({ recommendations: [oil, brakes] });
+    const second = yield* visit({
+      date: "2026-04-15",
+      recommendations: [{ ...oil, at_miles: 55000 }],
+    });
+    const a = (first.record as { id: string }).id;
+    const b = (second.record as { id: string }).id;
+    yield* visit({ vehicle: "other", date: "2026-05", services: [{ slug: "oil" }] });
+    yield* visit({ date: "2026-05", services: [{ slug: "rear-brakes" }] });
+    const initial = yield* asking();
+    expect(initial.hints).toMatchObject([
+      { id: a, status: "uncertain", matches: [{ work_id: b, outcome: "overlap" }] },
+      { id: a, status: "open", service: "front-brakes" },
+      { id: b, status: "uncertain", matches: [{ work_id: a, outcome: "overlap" }] },
+    ]);
+    const future = yield* visit({
+      date: "2026-05-01",
+      recommendations: [
+        { ...oil, next_due: "2027" },
+        ...Array.from({ length: 6 }, () => ({ description: "Next time" })),
+      ],
+    });
+    expect((yield* asking()).hints).toMatchObject([{ id: a, service: "front-brakes" }]);
+    const done = yield* visit({ date: "2026-05-02", services: [{ slug: "front-brakes" }] });
+    expect((yield* asking()).hints).toEqual([]);
+    yield* callAsClient(undo, { change_id: done.change_id });
+    yield* callAsClient(undo, { change_id: future.change_id });
+    expect(yield* asking()).toEqual(initial);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("a shared report stays uncertain even if only one vehicle remains", () =>
+  Effect.gen(function* () {
+    yield* todayIs("2026-05-12");
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO items (id, name) VALUES ('car', 'Coupe'), ('other', 'Van')`;
+    const oil = { service: "oil", description: "Change oil", next_due: "2026-06" };
+    const saved = yield* visit({ recommendations: [oil, { ...oil, in_miles: 5000 }] });
+    const id = (saved.record as { id: string }).id;
+    // Older Work may also carry a copy of the reported date at the top level.
+    yield* sql`UPDATE work SET data = json_set(data, '$.next_due', '2026-06') WHERE id = ${id}`;
+    yield* sql`INSERT INTO work_items VALUES (${id}, 'other')`;
+    yield* visit({ date: "2026-05", services: [{ slug: "oil" }] });
+    const hint = { id, status: "uncertain", uncertainty: "Shared Work." };
+    const targets = [{ id: "car" }, { id: "other" }];
+    expect((yield* asking()).hints).toMatchObject([
+      { ...hint, targets, recommendation_index: 0 },
+      { ...hint, targets, recommendation_index: 1, in_miles: 5000 },
+    ]);
+    yield* sql`UPDATE items SET status = 'sold' WHERE id = 'other'`;
+    expect((yield* asking()).hints).toMatchObject([
+      { ...hint, targets: [{ id: "car" }] },
+      { ...hint, targets: [{ id: "car" }] },
+    ]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("limits vehicle hints only after checking completions and duplicates", () =>
+  Effect.gen(function* () {
+    yield* todayIs("2026-05-12");
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO items (id, name) VALUES ('car', 'Coupe')`;
+    const recommendations = Array.from({ length: 50 }, (_, i) => ({
+      description: `Check ${i}`,
+      service: `check-${i}`,
+      next_due: "2026-05",
+    }));
+    yield* visit({ recommendations });
+    const last = { description: "Last", service: "last", next_due: "2026-06" };
+    yield* visit({ recommendations: [last, last] });
+    const result = yield* asking();
+    expect(result.hints).toHaveLength(50);
+    expect(result.note).toMatch(/50 of 51.*get_vehicle/);
+    yield* visit({ date: "2026-05", services: [{ slug: "check-0" }] });
+    const all = yield* asking();
+    expect(all.hints).toHaveLength(50);
+    expect(all.hints).toContainEqual(expect.objectContaining({ service: "last" }));
+    expect(all).not.toHaveProperty("note");
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
 it.effect("an ended Property, its Fixtures and Gone Items drop out of all three lists", () =>
   Effect.gen(function* () {
     yield* todayIs("2026-05-12");
@@ -180,8 +366,9 @@ it.effect("ignores prose, impossible dates, malformed Parts and unrelated nested
       ('a', 'A', '{"return_until":"2026-02-29","warranty_until":"2026-02-15 maybe","parts":{"a":"2026-02","b":{"next_due":2026}}}'),
       ('b', 'B', '{"parts":[{"next_due":"2026-02-05"}]}')`;
     yield* sql`INSERT INTO work (id, property_id, title, kind, data) VALUES
-      ('a', 'p', 'Replace 2026-02-15', 'repair', '{"vehicle_service":{"registration_expires":"2026-02"}}'),
+      ('a', 'p', 'Replace 2026-02-15', 'repair', '{"vehicle_service":{"registration_expires":"2026-02","recommendations":["soon",{"description":"Check","next_due":"2026-02-29"},{"description":"Check","next_due":2026}]}}'),
       ('b', 'p', 'Inspect', 'inspection', '{"next_due":"2026-02"}')`;
+    yield* sql`INSERT INTO work_items VALUES ('a', 'a')`;
     expect(yield* asking()).toMatchObject({
       schedules: [],
       deadlines: [],

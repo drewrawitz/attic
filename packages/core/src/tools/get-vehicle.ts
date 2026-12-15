@@ -221,13 +221,13 @@ const history = Effect.fnUntraced(function* (
 // Page individual suggestions and current leads, not visits. The same Part
 // model can have entirely different terms on another invoice.
 const ADVICE = compact(`
-  WITH mileage AS (${VEHICLE_MILEAGE}), ${ADVICE_EVENTS},
+  WITH visits AS (SELECT ?1 AS item_id, * FROM (${VEHICLE_MILEAGE})), ${ADVICE_EVENTS},
   entries AS (
-    SELECT work_id, date, shared, service, entry, 'recommendation' AS kind,
+    SELECT item_id, work_id, date, shared, service, entry, 'recommendation' AS kind,
            position, NULL AS benefit_index, NULL AS part_slug
       FROM recommendations
     UNION ALL
-    SELECT p.work_id, p.date, p.shared, benefit.value ->> 'service', benefit.value,
+    SELECT p.item_id, p.work_id, p.date, p.shared, benefit.value ->> 'service', benefit.value,
            'benefit', p.position, benefit.key, p.entry ->> '$.installed_part.slug'
       FROM performed p JOIN vehicle_fact_sources s ON s.item_id = ?1 AND s.work_id = p.work_id
        AND s.fact = 'part:' || (p.entry ->> '$.installed_part.slug'), json_each(p.entry, '$.benefits') benefit
@@ -239,8 +239,8 @@ const ADVICE = compact(`
   )
   SELECT page.work_id, page.date, page.shared, page.entry, page.kind, page.position,
          page.benefit_index, page.part_slug, work.title, work.vendor_id, vendor.name AS vendor,
-         mileage.miles, mileage.issue, ${MATCHES} AS matches, ${WORK_DOCUMENTS} AS documents
-    FROM page JOIN work ON work.id = page.work_id JOIN mileage ON mileage.id = work.id
+         visits.miles, visits.issue, ${MATCHES} AS matches, ${WORK_DOCUMENTS} AS documents
+    FROM page JOIN work ON work.id = page.work_id JOIN visits ON visits.id = work.id
     LEFT JOIN vendors AS vendor ON vendor.id = work.vendor_id
    ORDER BY page.date DESC, page.work_id, page.kind, page.position, page.benefit_index`);
 

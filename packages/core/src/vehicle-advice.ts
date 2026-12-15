@@ -10,22 +10,23 @@ export const RECOMMENDED = `json_each(work.data, '$.vehicle_service.recommendati
                     WHERE typeof(tip.key) = 'integer' AND tip.type = 'object'
                       AND json_type(tip.value, '$.description') = 'text'`;
 
-// Compare with the whole vehicle history, not just the recommendations on this
-// page. A service satisfies older advice. Fresh advice on that same invoice
+// visits has one row per vehicle and Work, before paging or filtering by next_due.
+// A service satisfies older advice. Fresh advice on that same invoice
 // stays visible but must not hide a competing recommendation from another shop.
+// Materialize events once so matching each hint doesn't reopen every service list.
 export const ADVICE_EVENTS = `
   performed AS (
-    SELECT work.id AS work_id, mileage.date, mileage.shared, service.key AS position,
+    SELECT visits.item_id, work.id AS work_id, work.date, visits.shared, service.key AS position,
            service.value AS entry, service.value ->> 'slug' AS service
-      FROM mileage JOIN work ON work.id = mileage.id, ${PERFORMED}
+      FROM visits JOIN work ON work.id = visits.id, ${PERFORMED}
   ), recommendations AS (
-    SELECT work.id AS work_id, mileage.date, mileage.shared, tip.key AS position,
+    SELECT visits.item_id, work.id AS work_id, work.date, visits.shared, tip.key AS position,
            tip.value AS entry, tip.value ->> 'service' AS service
-      FROM mileage JOIN work ON work.id = mileage.id, ${RECOMMENDED}
-  ), events AS (
-    SELECT work_id, date, shared, service, 'performed' AS kind FROM performed
+      FROM visits JOIN work ON work.id = visits.id, ${RECOMMENDED}
+  ), events AS MATERIALIZED (
+    SELECT item_id, work_id, date, shared, service, 'performed' AS kind FROM performed
     UNION ALL
-    SELECT work_id, date, shared, service, 'recommended' FROM recommendations r
+    SELECT item_id, work_id, date, shared, service, 'recommended' FROM recommendations r
      WHERE NOT EXISTS (SELECT 1 FROM performed p WHERE p.work_id = r.work_id AND p.service = r.service)
   )`;
 
@@ -42,8 +43,8 @@ export const MATCHES = jsonRows(
                 WHEN substr(e.date, 1, length(page.date)) <= page.date THEN 'overlap'
                 WHEN e.kind = 'performed' THEN 'satisfied'
                 ELSE 'superseded' END AS outcome
-         FROM events e WHERE page.kind = 'recommendation' AND e.service = page.service
-          AND e.work_id <> page.work_id
+         FROM events e WHERE page.kind = 'recommendation' AND e.item_id = page.item_id
+          AND e.service = page.service AND e.work_id <> page.work_id
           AND (e.date IS NULL OR page.date IS NULL OR substr(page.date, 1, length(e.date)) <= e.date)
      )
    ) WHERE n = 1 ORDER BY date, work_id, kind`,
@@ -65,15 +66,18 @@ interface Match {
   outcome: "satisfied" | "superseded" | "shared" | "undated" | "overlap";
 }
 
-export interface AdviceSource {
+interface Visit {
   date: string | null;
   shared: number;
-  miles: number | null;
-  issue: string | null;
   matches: string;
 }
 
-const assessment = (service: string | undefined, source: AdviceSource, matches: Match[]) => {
+export interface AdviceSource extends Visit {
+  miles: number | null;
+  issue: string | null;
+}
+
+const assessment = (service: string | undefined, source: Visit, matches: Match[]) => {
   if (!service) return { status: "uncertain", uncertainty: "Missing service slug." };
   if (source.shared) return { status: "uncertain", uncertainty: "Shared Work." };
   if (!source.date) return { status: "uncertain", uncertainty: "Missing Work date." };
@@ -103,13 +107,13 @@ const threshold = (interval: number | undefined, { miles, issue }: AdviceSource)
   return { baseline_miles: miles, threshold_miles: miles + interval };
 };
 
-export const adviceFor = (entry: JsonObject, source: AdviceSource) => {
+export const assessedRecommendation = (entry: JsonObject, source: Visit) => {
   const tip = recommendation(entry);
   const matches = rowsIn<Match>(source.matches);
-  return {
-    ...tip,
-    ...assessment(tip.service, source, matches),
-    matches,
-    ...threshold(tip.in_miles, source),
-  };
+  return { ...tip, ...assessment(tip.service, source, matches), matches };
+};
+
+export const adviceFor = (entry: JsonObject, source: AdviceSource) => {
+  const tip = assessedRecommendation(entry, source);
+  return { ...tip, ...threshold(tip.in_miles, source) };
 };
