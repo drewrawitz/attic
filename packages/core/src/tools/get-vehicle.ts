@@ -309,7 +309,9 @@ const bySlug = (pairs: unknown, fields: string[]): Record<string, unknown> =>
   );
 
 // A familiar size pattern is a reason for caution, not proof of what fits.
-const TIRE_SIZE = /\d{3}\s*\/\s*\d{2,3}\s*Z?R\s*\d{2}|\d{2}\s*x\s*\d{1,2}(?:\.\d+)?\s*R\s*\d{2}/i;
+// The speed rating can precede the radial R, as in 215/60HR16.
+const TIRE_SIZE =
+  /\d{3}\s*\/\s*\d{2,3}\s*[HLMNPQRSTUVWYZ]?R\s*\d{2}|\d{2}\s*x\s*\d{1,2}(?:\.\d+)?\s*R\s*\d{2}/i;
 
 export const getVehicle = defineTool({
   name: "get_vehicle",

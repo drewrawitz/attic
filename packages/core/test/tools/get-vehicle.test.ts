@@ -72,6 +72,8 @@ it.effect(
       const parts = {
         "driver-wiper": { name: "Blade", size: "22 in", part_number: "BK22" },
         tires: { name: "Snow tires", part_number: "P215/55R17 94H" },
+        spare: { name: "Spare tire", part_number: "215/60HR16" },
+        adapter: { part_number: "215/60XR16" },
       };
       const data = {
         ...configuration,
@@ -109,7 +111,10 @@ it.effect(
         ...configuration,
         parts,
         vehicle_specs,
-        warnings: [expect.stringMatching(/tires.*tire size.*unverified/i)],
+        warnings: [
+          expect.stringMatching(/tires.*tire size.*unverified/i),
+          expect.stringMatching(/spare.*tire size.*unverified/i),
+        ],
       });
       expect(JSON.stringify(reference)).not.toContain("PRIVATE");
       const [stored] = yield* sql<{ data: string }>`SELECT data FROM items WHERE id = 'car'`;
