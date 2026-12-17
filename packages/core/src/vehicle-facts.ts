@@ -5,8 +5,11 @@ import { SHAPES } from "./records.ts";
 import { insertRow, updatedNow, updateRow, type SaveStep } from "./save.ts";
 import { ToolError } from "./tool.ts";
 import {
+  EXPIRY_PATH,
   factsIn,
   later,
+  registrationExpiry,
+  registrationsOf,
   sameJson,
   sourceAgrees,
   VEHICLE_EVENTS,
@@ -86,6 +89,24 @@ export const planVehicleFacts = Effect.fnUntraced(function* (
   const decisions = new Map<string, boolean | undefined>();
   for (const fact of next.keys()) {
     const source = sources.get(fact);
+    // A backfilled renewal can belong to an older plate even if no other Work
+    // has supplied an expiration yet.
+    if (fact === "registration_expires") {
+      const registrations = registrationsOf(item.data);
+      const [plate] = registrations;
+      const issued =
+        isObject(plate) && typeof plate.issued_on === "string" ? plate.issued_on : null;
+      if (later(issued, date)) {
+        if (source?.work_id === work)
+          return yield* conflict(work, fact, "date would precede the current registration");
+        decisions.set(fact, false);
+        continue;
+      }
+      if (!source && !prior.has(fact) && registrations.length > 1 && !later(date, issued)) {
+        decisions.set(fact, undefined);
+        continue;
+      }
+    }
     if (source?.work_id === work) {
       decisions.set(fact, true);
     } else if (prior.has(fact)) {
@@ -101,7 +122,7 @@ export const planVehicleFacts = Effect.fnUntraced(function* (
     } else {
       const present =
         fact === "registration_expires"
-          ? item.data.registration_expires != null
+          ? registrationExpiry(item.data) != null
           : Object.hasOwn(parts, fact.slice("part:".length));
       decisions.set(fact, date && !present ? true : undefined);
     }
@@ -168,7 +189,20 @@ export const planVehicleFacts = Effect.fnUntraced(function* (
       );
     }
     if (typeof value === "string") {
-      if (item.data.registration_expires !== value) changed.registration_expires = value;
+      const { vehicle } = item.data;
+      const list = isObject(vehicle) ? vehicle.registrations : undefined;
+      if (
+        (vehicle !== undefined && !isObject(vehicle)) ||
+        (list !== undefined && (!Array.isArray(list) || (list.length && !isObject(list[0]))))
+      ) {
+        return yield* new ToolError({
+          message:
+            "Use save_item to organize data.vehicle.registrations as a list of objects before renewing.",
+        });
+      }
+      if (registrationExpiry(item.data) !== value || item.data.registration_expires !== undefined) {
+        changed[EXPIRY_PATH] = value;
+      }
     } else {
       const slug = fact.slice("part:".length);
       if (!sameJson(parts[slug], value)) replacements[slug] = value;
@@ -181,13 +215,16 @@ export const planVehicleFacts = Effect.fnUntraced(function* (
           "Use save_item to organize the existing data.parts by slug before replacing a Part.",
       });
     }
-    changed.parts = { ...parts, ...replacements };
+    changed["$.parts"] = { ...parts, ...replacements };
   }
   // Replace whole Part values. A merge patch would inherit an old part number or benefit.
   const fields = Object.keys(changed);
   if (fields.length) {
+    const data = Object.hasOwn(changed, EXPIRY_PATH)
+      ? "json_remove(data, '$.registration_expires')"
+      : "data";
     const sets = [
-      `data = json_set(data, ${fields.map(() => "?, json(?)").join(", ")})`,
+      `data = json_set(${data}, ${fields.map(() => "?, json(?)").join(", ")})`,
       ...updatedNow(SHAPES.item),
     ];
     steps.unshift({
@@ -196,7 +233,7 @@ export const planVehicleFacts = Effect.fnUntraced(function* (
       name: item.name,
       created: false,
       statement: sql.unsafe(`UPDATE items SET ${sets.join(", ")} WHERE id = ?`, [
-        ...fields.flatMap((key) => [`$.${key}`, JSON.stringify(changed[key])]),
+        ...fields.flatMap((path) => [path, JSON.stringify(changed[path])]),
         item.id,
       ]),
     });

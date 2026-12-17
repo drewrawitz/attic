@@ -18,7 +18,7 @@ const DESCRIPTION = `Logs completed service or paperwork for one vehicle as one 
 
 To correct this vehicle's off-site Work, give its Work id too. Without an id, even a second call for the same date adds another visit. Omit a field or send null to keep it. Use clear to empty a field. Setting or clearing odometer_miles also replaces or removes any older odometer field on that Work.
 
-Give installed_part only for an installation, and registration_expires for a renewal. The Work date determines which facts become current on the Item in the same Change. If the dates or source cannot settle it, ask the User and retry with resolve_current for the listed facts. Never fill in historical Work from today's Parts.
+Give installed_part only for an installation, and registration_expires for a renewal. A current renewal changes only the first registration's expiration. Use save_item for a change of plate, state or title. The Work date determines which facts become current on the Item in the same Change. If the dates or source cannot settle it, ask the User and retry with resolve_current for the listed facts. Never fill in historical Work from today's Parts.
 
 Keep suggestions and declined work in recommendations, separate from services performed. Record only the conditions the Vendor gave. Put benefits on the service that included them, even when the benefit covers a different service.
 

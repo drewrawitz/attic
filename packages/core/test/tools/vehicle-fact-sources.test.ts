@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { insertRow } from "../../src/save.ts";
 import { deleteRecord } from "../../src/tools/delete-record.ts";
+import { getVehicle } from "../../src/tools/get-vehicle.ts";
 import { logWork } from "../../src/tools/log-work.ts";
 import { saveItem } from "../../src/tools/save-item.ts";
 import { undo } from "../../src/tools/undo.ts";
@@ -102,6 +103,58 @@ it.effect(
         ],
       });
     }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("a new plate retires only the old renewal source, even with the same expiry", () =>
+  Effect.gen(function* () {
+    yield* withSources;
+    const reference = call(getVehicle, { vehicle: "car" });
+    const paperwork = call(getVehicle, { vehicle: "car", section: "paperwork" });
+    const expires_on = current.registration_expires;
+    const old = { state: "OR", plate: "FIRST", expires_on };
+    const sourced = { registration_expires: expires_on, registration_expires_work_id: "shop" };
+    expect(yield* paperwork).toMatchObject({ registrations: [{ expires_on }], titles: [] });
+    const save = (data: object) => call(saveItem, { id: "car", data });
+    const organized = yield* save({
+      registration_expires: null,
+      vehicle: { registrations: [old] },
+    });
+    expect(yield* reference).toMatchObject(sourced);
+    for (const vehicle of [
+      null,
+      { registrations: [] },
+      { registrations: [{ ...old, expires_on: "2030" }] },
+      {
+        registrations: [
+          { ...old, plate: "SECOND" },
+          { state: "OR", plate: "FIRST" },
+        ],
+      },
+    ]) {
+      expect((yield* save({ vehicle })).refused).toContain("shop");
+    }
+    expect((yield* save({ registration_expires: "2030" })).refused).toContain("registrations");
+    for (const plate of [
+      { state: "WA", plate: "FIRST" },
+      { ...old, plate: "SECOND" },
+    ]) {
+      const registrations = [plate, { ...old, issued_on: "2026" }];
+      const changed = yield* save({ vehicle: { registrations } });
+      expect(changed).toMatchObject({
+        updated: [{ type: "item", id: "car" }],
+        removed: [{ type: "vehicle_fact_source", id: "renewal", name: "registration_expires" }],
+        record: { vehicle_fact_sources: [{ fact: "part:tires", work_id: "shop" }] },
+      });
+      expect(yield* paperwork).toMatchObject({ registrations });
+      expect((yield* reference).registration_expires_work_id).toBeUndefined();
+      yield* call(undo, { change_id: changed.change_id });
+      expect(yield* reference).toMatchObject(sourced);
+      expect(yield* paperwork).toMatchObject({ registrations: [old] });
+    }
+    yield* call(undo, { change_id: organized.change_id });
+    expect(yield* reference).toMatchObject(sourced);
+    expect(yield* paperwork).toMatchObject({ registrations: [{ expires_on }] });
+  }).pipe(Effect.provide(TestDatabase)),
 );
 
 it.effect("unsourced facts stay editable and undo does not infer sources", () =>
