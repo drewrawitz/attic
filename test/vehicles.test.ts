@@ -419,10 +419,11 @@ test(
       const item = call("get_record", { type: "item", id: vehicle });
       expect((yield* item).data).toEqual({
         parts: { tires: { name: tires.name, size: tires.size, model: "B" } },
-        registration_expires: "2028-06",
+        vehicle: { registrations: [{ expires_on: "2028-06" }] },
       });
+      const expiry = "vehicle.registrations.0.expires_on";
       const undone = yield* call("undo", { change_id: saved.change_id });
-      expect((yield* item).data).toHaveProperty("registration_expires", "2027-06");
+      expect((yield* item).data).toHaveProperty(expiry, "2027-06");
       yield* call("undo", { change_id: undone.change_id });
       const renewalId = (saved.record as Fields).id;
       expect(yield* call("get_vehicle", { vehicle })).toMatchObject({
@@ -442,7 +443,7 @@ test(
         resolve_current: [{ fact: "registration_expires", use_new: true }],
       });
       expect(resolved.facts).toEqual({ current: ["registration_expires"], historical: [] });
-      expect((yield* item).data).toHaveProperty("registration_expires", "2028-03");
+      expect((yield* item).data).toHaveProperty(expiry, "2028-03");
     }),
   ),
 );
@@ -557,10 +558,17 @@ test(
   "due follows the current renewal through backfill, blocked undo and restoration",
   asClient((call) =>
     Effect.gen(function* () {
-      const car = yield* call("save_item", { name: "Testroad Sedan" });
-      const vehicle = (car.record as Fields).id;
       const due = call("due", { days: 800 });
       const year = Number(String((yield* due).today).slice(0, 4));
+      const prior = { state: "OR", plate: "OLD", expires_on: `${year + 1}-04` };
+      const plate = { state: "WA", plate: "NEW", issued_on: `${year - 4}-09` };
+      const titles = [{ state: "WA", number: "PRIVATE", received: true }];
+      const car = yield* call("save_item", {
+        name: "Testroad Sedan",
+        data: { vehicle: { registrations: [plate, prior], titles } },
+      });
+      const vehicle = (car.record as Fields).id;
+      const paperwork = call("get_vehicle", { vehicle, section: "paperwork" });
       const renew = (date: string, registration_expires: string) =>
         call("log_vehicle_service", {
           vehicle,
@@ -578,10 +586,17 @@ test(
       ];
       const first = `${year + 1}-06`;
       const current = `${year + 1}-03`;
+      const former = yield* renew(`${year - 4}-08`, prior.expires_on);
+      expect(former.facts).toMatchObject({ historical: ["registration_expires"] });
+      expect(yield* deadlines).toEqual([]);
       yield* renew(`${year - 3}`, first);
       const latest = yield* renew(`${year - 1}`, current);
       const old = yield* renew(`${year - 2}`, `${year + 1}-09`);
       expect(old.facts).toMatchObject({ historical: ["registration_expires"] });
+      expect(yield* paperwork).toMatchObject({
+        registrations: [{ ...plate, expires_on: current }, prior],
+        titles,
+      });
       expect(yield* deadlines).toMatchObject(expiry(current));
       expect((yield* call("undo", { change_id: latest.change_id })).refused).toContain(
         "registration_expires",
@@ -589,6 +604,26 @@ test(
       expect(yield* deadlines).toMatchObject(expiry(current));
       yield* call("undo", { change_id: old.change_id });
       yield* call("undo", { change_id: latest.change_id });
+      expect(yield* deadlines).toMatchObject(expiry(first));
+      expect(yield* paperwork).toMatchObject({
+        registrations: [{ ...plate, expires_on: first }, prior],
+        titles,
+      });
+      const replacement = yield* call("save_item", {
+        id: vehicle,
+        data: {
+          vehicle: {
+            registrations: [
+              { state: "WA", plate: "OTHER" },
+              { ...plate, expires_on: first },
+              prior,
+            ],
+          },
+        },
+      });
+      expect(replacement.removed).toMatchObject([{ type: "vehicle_fact_source" }]);
+      expect(yield* deadlines).toEqual([]);
+      yield* call("undo", { change_id: replacement.change_id });
       expect(yield* deadlines).toMatchObject(expiry(first));
     }),
   ),

@@ -123,6 +123,56 @@ it.effect(
     }).pipe(Effect.provide(TestDatabase)),
 );
 
+it.effect("paperwork keeps independent histories without Work or identifiers in reference", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const previous = { state: "OR", plate: "PRIVATE-old", expires_on: "2031" };
+    const current = { state: "WA", plate: "PRIVATE-new" };
+    const first = { state: "OR", number: "PRIVATE-first" };
+    const title = {
+      state: "WA",
+      number: "PRIVATE-second",
+      issued_on: "2026-02",
+      received: false,
+      liens: 0,
+      odometer_miles: 9876,
+    };
+    const vehicle = "car";
+    const paperwork = getting({ vehicle, section: "paperwork" });
+    yield* sql`INSERT INTO items (id, name, data) VALUES ('car', 'Comet', '{"serial":"PRIVATE-vin"}')`;
+    const save = (details: object) => saving({ id: vehicle, data: { vehicle: details } });
+    yield* save({ registrations: [previous], titles: [first] });
+    const registrations = [current, previous];
+    yield* save({ registrations, titles: [title, first] });
+    const received = { ...title, received: true };
+    const correction = yield* save({ titles: [received, first] });
+    expect(yield* paperwork).toEqual({
+      id: vehicle,
+      name: "Comet",
+      status: "active",
+      registrations,
+      titles: [received, first],
+    });
+    const reference = yield* getting({ vehicle });
+    expect(reference).toMatchObject({ registration_expires: null, mileage: { last: null } });
+    expect(JSON.stringify(reference)).not.toContain("PRIVATE");
+    yield* callAsClient(undo, { change_id: correction.change_id });
+    expect(yield* paperwork).toMatchObject({ registrations, titles: [title, first] });
+    const renewed = { ...current, expires_on: "2028-02" };
+    expect((yield* save({ registrations: [renewed, current, previous] })).refused).toContain(
+      "renewal",
+    );
+    expect((yield* save({ titles: [{ issued_on: "2026-02-29" }] })).refused).toContain("issued_on");
+    yield* save({ registrations: [renewed, previous] });
+    expect(yield* paperwork).toMatchObject({
+      registrations: [renewed, previous],
+      titles: [title, first],
+    });
+    expect((yield* getting({ vehicle })).registration_expires).toBe("2028-02");
+    expect(yield* sql`SELECT id FROM work`).toEqual([]);
+  }).pipe(Effect.provide(TestDatabase)),
+);
+
 it.effect("Documents list each original once and only its links to this Item and its Work", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

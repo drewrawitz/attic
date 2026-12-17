@@ -680,6 +680,58 @@ it.effect("undo cannot restore a source older than a backfill or bring back late
 );
 
 const renewal = { ...service, kind: "other", title: "Registration", purpose: "paperwork" };
+const expiryPath = "vehicle.registrations.0.expires_on";
+
+it.effect(
+  "a receipt that could belong to either plate needs a choice before setting an expiry",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* garage;
+      const receipt = { ...renewal, date: "2026-02", registration_expires: "2027-02" };
+      const fact = "registration_expires";
+      for (const issued_on of [undefined, "2026"]) {
+        const data = {
+          vehicle: {
+            registrations: [
+              { state: "WA", plate: "NEW", issued_on },
+              { state: "WA", plate: "OLD", expires_on: "2027-02" },
+            ],
+          },
+        };
+        yield* sql`UPDATE items SET data = ${JSON.stringify(data)} WHERE id = 'car'`;
+        expect((yield* log(receipt)).refused).toContain("resolve_current");
+        expect(yield* sql`SELECT id FROM changes`).toEqual([]);
+      }
+      const historical = yield* log({ ...receipt, resolve_current: [{ fact, use_new: false }] });
+      expect(historical.facts).toEqual({ current: [], historical: [fact] });
+      expect((yield* item).data).not.toHaveProperty(expiryPath);
+      const current = yield* log({ ...receipt, resolve_current: [{ fact, use_new: true }] });
+      expect(current.facts).toEqual({ current: [fact], historical: [] });
+      expect((yield* item).data).toHaveProperty(expiryPath, "2027-02");
+    }).pipe(Effect.provide(TestDatabase)),
+);
+
+it.effect("a renewal moves a flat expiration once and undo restores its original shape", () =>
+  Effect.gen(function* () {
+    const sql = yield* garage;
+    const legacy = { registration_expires: "2027", vehicle: { titles: [{ received: false }] } };
+    yield* sql`UPDATE items SET data = ${JSON.stringify(legacy)} WHERE id = 'car'`;
+    const input = {
+      ...renewal,
+      date: "2026-05",
+      registration_expires: "2028-03",
+      resolve_current: [{ fact: "registration_expires", use_new: true }],
+      idempotency_key: "renew",
+    };
+    const first = yield* log(input);
+    expect((yield* item).data).toEqual({
+      vehicle: { ...legacy.vehicle, registrations: [{ expires_on: "2028-03" }] },
+    });
+    yield* reverse(first.change_id);
+    expect(yield* log(input)).toMatchObject({ replayed: true, change_id: first.change_id });
+    expect((yield* item).data).toEqual(legacy);
+  }).pipe(Effect.provide(TestDatabase)),
+);
 
 it.effect("the renewal date, not the longer expiration, determines current registration", () =>
   Effect.gen(function* () {
@@ -691,20 +743,20 @@ it.effect("the renewal date, not the longer expiration, determines current regis
     expect(next.facts).toEqual({ current: [fact], historical: [] });
     expect(next.record).toHaveProperty("data.vehicle_service.registration_expires", "2028-06");
     expect(yield* item).toMatchObject({
-      data: { registration_expires: "2028-06" },
+      data: { vehicle: { registrations: [{ expires_on: "2028-06" }] } },
       vehicle_fact_sources: [{ fact, work_id: id }],
     });
     expect((yield* log({ vehicle, id, purpose: "service" })).refused).toContain(fact);
     const edit = yield* log({ vehicle, id, registration_expires: "2028-06-30" });
     expect(edit.record).toHaveProperty("data.vehicle_service.registration_expires", "2028-06-30");
-    expect((yield* item).data).toHaveProperty(fact, "2028-06-30");
+    expect((yield* item).data).toHaveProperty(expiryPath, "2028-06-30");
     expect((yield* reverse(edit.change_id)).change_id).toBeDefined();
     const short = yield* log({ ...renewal, date: "2027-06", registration_expires: "2028-01-31" });
-    expect((yield* item).data).toHaveProperty(fact, "2028-01-31");
+    expect((yield* item).data).toHaveProperty(expiryPath, "2028-01-31");
     const old = yield* log({ ...renewal, date: "2025", registration_expires: "2029" });
     expect(old).toMatchObject({ facts: { current: [], historical: [fact] }, updated: [] });
     expect(old.record).toHaveProperty("data.vehicle_service.registration_expires", "2029");
-    expect((yield* item).data).toHaveProperty(fact, "2028-01-31");
+    expect((yield* item).data).toHaveProperty(expiryPath, "2028-01-31");
     const clear = [fact];
     const cleared = yield* log({ vehicle, id: workId(old), clear });
     expect(cleared.record).toHaveProperty("data.vehicle_service", {
@@ -715,10 +767,10 @@ it.effect("the renewal date, not the longer expiration, determines current regis
     expect(blocked.refused).toContain(fact);
     expect(blocked.refused).toMatch(/correct|undo/i);
     expect((yield* reverse(short.change_id)).change_id).toBeDefined();
-    expect((yield* item).data).toHaveProperty(fact, "2028-06");
+    expect((yield* item).data).toHaveProperty(expiryPath, "2028-06");
     expect((yield* reverse(next.change_id)).change_id).toBeDefined();
     expect(yield* item).toMatchObject({
-      data: { registration_expires: "2027-06" },
+      data: { vehicle: { registrations: [{ expires_on: "2027-06" }] } },
       vehicle_fact_sources: [{ fact, work_id: workId(first) }],
     });
   }).pipe(Effect.provide(TestDatabase)),
@@ -754,6 +806,10 @@ it.effect("invalid Parts, decisions and expirations are refused before any write
     expect(
       yield* invalid({ ...renewal, registration_expires: "2027", clear: ["registration_expires"] }),
     ).toContain("registration_expires");
+    yield* sql`UPDATE items SET data = '{"vehicle":{"registrations":["old plate"]}}' WHERE id = 'car'`;
+    expect(yield* invalid({ ...renewal, date: "2026", registration_expires: "2027" })).toContain(
+      "registrations",
+    );
     expect(yield* sql`SELECT id FROM changes`).toEqual([]);
     expect(yield* sql`SELECT id FROM work`).toEqual([]);
     expect((yield* item).vehicle_fact_sources).toEqual([]);

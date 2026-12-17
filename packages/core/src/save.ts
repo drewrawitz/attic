@@ -114,12 +114,13 @@ const namesOf = (shape: RecordShape, columns: Readonly<Record<string, unknown>>)
 };
 
 /**
- * One step of a save: a statement, and the record it creates or updates, as the reply names
+ * One step of a save: a statement, and the record it writes, as the reply names
  * it. A save hands one list of these to its write and to its reply. So a record the call wrote
  * is in its Change and in what comes back, and never in only one of them.
  */
 export interface SaveStep extends Step, Listed {
   readonly created: boolean;
+  readonly removed?: true;
 }
 
 /**
@@ -265,11 +266,12 @@ export const replaceLinks = (
 /** Every record a save writes, listed once even when it took several steps. */
 export const savedRecords = (steps: ReadonlyArray<SaveStep>) => {
   const records = distinctRecords(steps);
-  const those = (created: boolean) =>
+  const those = (created: boolean, removed = false) =>
     records
-      .filter((step) => step.created === created)
+      .filter((step) => step.created === created && Boolean(step.removed) === removed)
       .map(({ type, id, name }) => ({ type, id, name }));
-  return { created: those(true), updated: those(false) };
+  const removed = those(false, true);
+  return { created: those(true), updated: those(false), ...(removed.length && { removed }) };
 };
 
 // A tool that saves one record can take a list of them, saved all or nothing as one Change.

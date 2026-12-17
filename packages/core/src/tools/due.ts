@@ -5,6 +5,7 @@ import { notGone } from "../item.ts";
 import type { JsonObject } from "../output.ts";
 import { compact, rowsIn } from "../sql.ts";
 import { defineTool, optional } from "../tool.ts";
+import { expiryIn } from "../vehicle.ts";
 import { ADVICE_EVENTS, assessedRecommendation, MATCHES } from "../vehicle-advice.ts";
 import { MOST_ENTRIES } from "./get-record.ts";
 
@@ -49,10 +50,13 @@ const DUE = compact(`
     UNION ALL
     SELECT 'deadlines', source.type, source.id, source.name, fact.key, fact.value, NULL, NULL
       FROM eligible AS source, json_each(source.data) AS fact
-     WHERE fact.type = 'text' AND fact.value >= substr(?1, 1, length(fact.value))
+     WHERE fact.type = 'text'
        AND ((source.type = 'property' AND fact.key = 'lease_until')
          OR (source.type = 'item' AND fact.key IN
-             ('warranty_until', 'return_until', 'applecare_add_until', 'registration_expires')))
+             ('warranty_until', 'return_until', 'applecare_add_until')))
+    UNION ALL
+    SELECT 'deadlines', 'item', id, name, 'registration_expires', ${expiryIn("data")}, NULL, NULL
+      FROM eligible WHERE type = 'item'
     UNION ALL
     SELECT 'hints', 'item', item.id, item.name, 'next_due',
            CASE WHEN part.type = 'object' THEN part.value ->> 'next_due' END, part.key, NULL
@@ -69,7 +73,7 @@ const DUE = compact(`
      GROUP BY work.id
   )
   SELECT *, NULL AS position, NULL AS entry, NULL AS work_date, NULL AS shared, NULL AS matches
-    FROM entries WHERE date <= ?2
+    FROM entries WHERE date <= ?2 AND (section <> 'deadlines' OR date >= substr(?1, 1, length(date)))
   UNION ALL
   SELECT 'hints', 'work', work.id, work.title, 'next_due', page.next_due, NULL,
          json_group_array(json(page.target) ORDER BY page.name, page.item_id),

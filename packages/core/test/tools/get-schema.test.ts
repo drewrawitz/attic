@@ -116,6 +116,7 @@ it.effect("get_schema publishes the well-known data keys for each kind of record
         "year",
         "trim",
         "vehicle_specs",
+        "vehicle",
         "registration_expires",
         "quantity",
         "condition",
@@ -147,6 +148,21 @@ it.effect("get_schema publishes the well-known data keys for each kind of record
     );
     expect(
       missingFrom(data_keys.item?.vehicle_specs, ["value", "source", "applies_to", "checked_on"]),
+    ).toEqual([]);
+    expect(
+      missingFrom(data_keys.item?.vehicle, [
+        "current first",
+        "registrations",
+        "plate",
+        "state",
+        "issued_on",
+        "expires_on",
+        "titles",
+        "number",
+        "received",
+        "liens",
+        "odometer_miles",
+      ]),
     ).toEqual([]);
     expect(
       missingFrom(data_keys.work?.vehicle_service, ["purpose", "services", "slug", "description"]),

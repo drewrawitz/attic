@@ -66,8 +66,10 @@ export const DATA_KEYS = {
     trim: "The vehicle's trim or configuration.",
     vehicle_specs:
       'Specifications by slug, e.g. {"driver-wiper":{"value":"24 in","source":"Owner manual, p. 95","applies_to":"2024 LX","checked_on":"2026-06-12"}}. Cite the source as text, not a record id. Keep reported facts distinct from manual specifications and installed Parts. Research only on request and use save_item only with approval. Surface conflicting evidence before changing a fact.',
+    vehicle:
+      "Two independent lists, current first. registrations: state, plate, issued_on, expires_on. titles: state, number (text), issued_on, received (boolean), liens (count), odometer_miles (title only). Omit unknown fields and keep Partial dates. Read the Item before save_item because each list replaces the whole list. Prepend a changed state or plate, or a newly issued title. Correct errors and mark a title received in place. A renewal changes only registrations[0].expires_on.",
     registration_expires:
-      "When registration expires. Keep a Partial date such as 2027-06 as given.",
+      "Legacy Item expiration when there is no registrations list. When organizing it, keep the date on the matching registration and send this key as null in the same save.",
     quantity: "How many pieces a matching set has. The set is one Item, priced as a whole.",
     condition: "The state it is in, such as good.",
     listing: "Where it is for sale, as an object with `where`, `asking_cents`, and `url`.",
@@ -262,7 +264,7 @@ export const getSchema = defineTool({
           "Use search with family_member for an owner's Belongings. Pass the Item id as vehicle to get_vehicle for specifications and current Parts, or use section documents for attachments to the Item and its Work. A link alone does not prove purchase. Use section history with service tire-rotation for whole visits that included a rotation. Follow next_offset for older Work. Omit service for all Work and full Costs. Use log_work for shared expenses. " +
           "Reference and history show mileage.last across all Work. For miles since installation, pass its Work id as since_work in history. Report distance_miles through the date shown. Keep today's dashboard reading in conversation only. " +
           "Use section advice with service tire-rotation for rotation recommendations and terms from the current installation. Omit service to include prose recommendations. A relative threshold_miles uses only that Work's reliable mileage. Reference shows source_work_id on sourced Parts and registration_expires_work_id for a sourced renewal. " +
-          "Use due for registration deadlines and explicit next_due hints from open or uncertain recommendations. Keep mileage conditions with the hint. Never predict a date from miles. " +
+          "Use section paperwork for plate and title history. Reference and due use only the current registration. Use due for explicit next_due hints from open or uncertain recommendations. Keep mileage conditions with the hint. Never predict a date from miles. " +
           "On an Item, get_record lists vehicle_fact_sources (id, fact, work_id). Each row links item_id to the Work that established part:<slug> or registration_expires. The matching snapshot is in work.data.vehicle_service.services[].installed_part (slug plus the Part fields) or work.data.vehicle_service.registration_expires. No row means the source is unverified. Never infer it from a matching purchase.",
         vehicle_costs: {
           description:

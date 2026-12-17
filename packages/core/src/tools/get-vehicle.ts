@@ -19,7 +19,7 @@ import {
   type MileageRow,
 } from "../vehicle-distance.ts";
 import { ON_VEHICLE, VEHICLE_MILEAGE } from "../vehicle-mileage.ts";
-import { vehicleSlug, vehicleWith } from "../vehicle.ts";
+import { registrationExpiry, registrationsOf, vehicleSlug, vehicleWith } from "../vehicle.ts";
 import { cutLists, MOST_ENTRIES } from "./get-record.ts";
 
 const REFERENCE = compact(`
@@ -300,6 +300,12 @@ const selected = (fact: JsonObject, fields: string[]) =>
   Object.fromEntries(
     fields.filter((key) => Object.hasOwn(fact, key)).map((key) => [key, scalar(fact[key])]),
   );
+const paperwork = (list: unknown, fields: string[]) =>
+  Array.isArray(list)
+    ? list
+        .slice(0, MOST_ENTRIES + 1)
+        .map((entry) => (isObject(entry) ? selected(entry, fields) : null))
+    : [];
 const bySlug = (pairs: unknown, fields: string[]): Record<string, unknown> =>
   Object.fromEntries(
     (pairs as [string, unknown][]).map(([slug, fact]) => [
@@ -319,6 +325,8 @@ export const getVehicle = defineTool({
 
 Reference keeps vehicle_specs separate from installed parts. Report disagreements. A reported fact or installed Part is not a manufacturer's specification. If a fact is missing, research only on request, cite the source for this configuration and offer to save it. On approval use save_item with data.vehicle_specs keyed by slug, with value, source (text citation, not a record id), applies_to and checked_on when known.
 
+Use paperwork only for questions about registrations, plates or titles. The first entry of each list is current. Use reference for just the expiration. Title mileage is not a service reading.
+
 History shows ${PAGE} pieces of Work per page, newest dates first, undated last. last_work checks all matches. If ambiguous, qualify the answer: same-day ties, overlapping Partial dates or undated Work prevent a definite sequence. Use get_record by Work id for details. Unfiltered totals cover the full history by purpose. Shared Costs are whole, not split. Across vehicles count each Work id once.
 
 Reference and history show mileage.last across all Work. Report distance_miles only through its date. Check excluded readings with get_record. For distance today, ask for the dashboard reading only if needed. Subtract a sound baseline in conversation. Flag a reading below recorded mileage or unresolved conflicts instead of guessing. Never save the dashboard number or extrapolate.
@@ -329,9 +337,9 @@ The documents section lists each file once with its links to the Item and its Wo
   input: Schema.Struct({
     vehicle: Schema.String.annotate({ description: "The vehicle's Item id, not its name." }),
     section: optional(
-      Schema.Literals(["reference", "documents", "history", "advice"]).annotate({
+      Schema.Literals(["reference", "paperwork", "documents", "history", "advice"]).annotate({
         description:
-          "Reference (default), Documents on the Item and its Work, Work history or shop advice.",
+          "Reference (default), registration and title paperwork, Documents, Work history or shop advice.",
       }),
     ),
     service: optional(
@@ -367,6 +375,25 @@ The documents section lists each file once with its links to the Item and its Wo
         });
       }
       const { data, ...item } = yield* vehicleWith(vehicle);
+      if (section === "paperwork") {
+        return cutLists({
+          ...item,
+          registrations: paperwork(registrationsOf(data), [
+            "state",
+            "plate",
+            "issued_on",
+            "expires_on",
+          ]),
+          titles: paperwork(isObject(data.vehicle) && data.vehicle.titles, [
+            "state",
+            "number",
+            "issued_on",
+            "received",
+            "liens",
+            "odometer_miles",
+          ]),
+        });
+      }
       if (section === "history")
         return { ...item, ...(yield* history(item.id, service, offset, since_work)) };
       if (section === "advice") return { ...item, ...(yield* advice(item.id, service, offset)) };
@@ -411,7 +438,7 @@ The documents section lists each file once with its links to the Item and its Wo
         model: scalar(data.model),
         year: scalar(data.year),
         trim: scalar(data.trim),
-        registration_expires: scalar(data.registration_expires),
+        registration_expires: scalar(registrationExpiry(data)),
         registration_expires_work_id: sources.registration_expires,
         vehicle_specs: bySlug(page.vehicle_specs, ["value", "source", "applies_to", "checked_on"]),
         parts,

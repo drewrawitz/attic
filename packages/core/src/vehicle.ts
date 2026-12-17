@@ -1,5 +1,6 @@
 import { Effect, Equal, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { onTheCalendar } from "./dates.ts";
 import { isObject, storedObject, type JsonObject } from "./output.ts";
 import { noRecord, ToolError } from "./tool.ts";
 
@@ -28,6 +29,91 @@ export const vehicleWith = Effect.fnUntraced(function* (id: string) {
 });
 
 export const sameJson = Equal.equals;
+
+// A plate without an expiration must not inherit a date from a previous plate.
+// Old Item rows and Change snapshots can still have just the flat date.
+export const registrationsOf = (data: JsonObject): unknown[] => {
+  if (isObject(data.vehicle) && Object.hasOwn(data.vehicle, "registrations")) {
+    const { registrations } = data.vehicle;
+    return Array.isArray(registrations) ? registrations : [];
+  }
+  return data.registration_expires == null ? [] : [{ expires_on: data.registration_expires }];
+};
+
+export const registrationExpiry = (data: JsonObject) => {
+  const [current] = registrationsOf(data);
+  return isObject(current) ? current.expires_on : undefined;
+};
+
+export const EXPIRY_PATH = "$.vehicle.registrations[0].expires_on";
+export const expiryIn = (data: string) => `CASE
+  WHEN json_type(${data}, '$.vehicle.registrations') IS NULL THEN ${data} ->> '$.registration_expires'
+  ELSE ${data} ->> '${EXPIRY_PATH}' END`;
+
+const plateKey = ({ state, plate }: JsonObject) =>
+  typeof state === "string" && typeof plate === "string"
+    ? JSON.stringify([state.trim(), plate.trim()]).toUpperCase()
+    : undefined;
+
+// A replacement moves the old plate into history. Its other details can be
+// filled in at the same time. A correction in place keeps the renewal source.
+export const replacedPlate = (before: JsonObject, after: JsonObject) => {
+  const [prior] = registrationsOf(before);
+  const [current, ...history] = registrationsOf(after);
+  if (!isObject(prior) || !isObject(current)) return;
+  if (prior.state === current.state && prior.plate === current.plate) return;
+  const key = plateKey(prior);
+  return history.find(
+    (entry): entry is JsonObject =>
+      isObject(entry) && (key === undefined ? sameJson(entry, prior) : plateKey(entry) === key),
+  );
+};
+
+export const checkPaperwork = Effect.fnUntraced(function* (
+  { vehicle, registration_expires }: JsonObject,
+  was?: { has_registrations: number; has_flat_expiry: number },
+) {
+  const registrations = isObject(vehicle) ? vehicle.registrations : undefined;
+  if (
+    (registration_expires != null && (was?.has_registrations || registrations != null)) ||
+    (registrations != null && was?.has_flat_expiry && registration_expires !== null)
+  ) {
+    return yield* new ToolError({
+      message:
+        "Keep the expiration in data.vehicle.registrations on the matching plate. Send data.registration_expires as null to remove the old key in the same save.",
+    });
+  }
+  if (!isObject(vehicle)) return;
+  for (const key of ["registrations", "titles"]) {
+    const list = vehicle[key];
+    if (list == null) continue;
+    if (!Array.isArray(list) || !list.every(isObject)) {
+      return yield* new ToolError({
+        message: `Give data.vehicle.${key} as a list of objects, current first.`,
+      });
+    }
+    const plates = new Set<string>();
+    for (const [at, entry] of list.entries()) {
+      for (const field of ["issued_on", "expires_on"]) {
+        const date = entry[field];
+        if (date !== undefined && (typeof date !== "string" || !onTheCalendar(date))) {
+          return yield* new ToolError({
+            message: `Give data.vehicle.${key}.${at}.${field} as a date such as 2023, 2023-06, or 2023-06-12.`,
+          });
+        }
+      }
+      if (key !== "registrations") continue;
+      const plate = plateKey(entry);
+      if (plate === undefined) continue;
+      if (plates.has(plate)) {
+        return yield* new ToolError({
+          message: `data.vehicle.registrations.${at} repeats a plate in the same state. For a renewal, update only the current expires_on.`,
+        });
+      }
+      plates.add(plate);
+    }
+  }
+});
 
 // ISO periods overlap exactly when one date is a prefix of the other.
 export const later = (a: string | null, b: string | null) =>
@@ -67,7 +153,7 @@ export const sourceAgrees = (fact: string, item: JsonObject, facts: ReturnType<t
   if (matches.length !== 1) return false;
   const value =
     fact === "registration_expires"
-      ? item.registration_expires
+      ? registrationExpiry(item)
       : isObject(item.parts) && item.parts[fact.slice("part:".length)];
   return sameJson(value, matches[0][1]);
 };

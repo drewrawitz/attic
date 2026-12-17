@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import type { JsonObject } from "./output.ts";
 import { SHAPES, snapshot } from "./records.ts";
 import { compact } from "./sql.ts";
-import { factsIn, later, sourceAgrees, VEHICLE_EVENTS } from "./vehicle.ts";
+import { expiryIn, factsIn, later, sourceAgrees, VEHICLE_EVENTS } from "./vehicle.ts";
 
 // Check the sources that would survive the undo. A source the Change touched comes
 // from its before snapshot alone. A source outside it can still be affected from
@@ -63,8 +63,7 @@ const CORRECTIONS = compact(`
   WITH conflicts AS (
     SELECT value ->> 'id' AS source_id, value ->> 'item_id' AS item_id,
            value ->> 'work_id' AS work_id, value ->> 'fact' AS fact,
-           CASE WHEN value ->> 'fact' = 'registration_expires' THEN '$.data.registration_expires'
-                ELSE '$.data.parts.' || substr(value ->> 'fact', 6) END AS path
+           '$.data.parts.' || substr(value ->> 'fact', 6) AS path
       FROM json_each(?2)
   )
   SELECT source_id, (SELECT later.id FROM change_records AS other
@@ -75,7 +74,9 @@ const CORRECTIONS = compact(`
       AND ((other.entity_type = 'vehicle_fact_source' AND other.entity_id = source_id)
         OR (other.entity_type = 'item' AND other.entity_id = item_id AND (
               other.before -> '$.scope' IS NOT other.after -> '$.scope'
-              OR other.before -> path IS NOT other.after -> path))
+              OR CASE WHEN fact = 'registration_expires' THEN
+                   ${expiryIn("(other.before -> 'data')")} IS NOT ${expiryIn("(other.after -> 'data')")}
+                 ELSE other.before -> path IS NOT other.after -> path END))
         OR (other.entity_type = 'work' AND other.entity_id = work_id AND (
               other.before -> '$.items' IS NOT other.after -> '$.items'
               OR CASE WHEN fact = 'registration_expires' THEN
